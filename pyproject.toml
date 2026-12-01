@@ -1,2 +1,40 @@
-[tool.black]
+[project]
+name = "ai-s-box"
+version = "0.1.0"
+description = "Use an LLM to generate cryptographically secure S-Boxes"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "dspy==3.5.0",
+    "fuzzywuzzy==0.18.0",
+    "ipywidgets==8.1.9",
+    "jupyterlab==4.6.6",
+    "ollama==0.6.3",
+    "pandas==3.1.2",
+    "python-dotenv==1.2.4",
+    "python-Levenshtein==0.27.5",
+    "textgrad==0.1.8",
+    "torch==2.15.0",
+]
+
+[dependency-groups]
+dev = [
+    "coverage==7.18.0",
+    "mypy==2.4.1",
+    "ruff",
+]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
 line-length = 120
+exclude = [
+    ".git",
+    ".venv",
+    "htmlcov",
+    "venv",
+]
+
+[tool.ruff.lint]
+# Match the previous flake8-oriented surface rather than ruff's broader current defaults.
+select = ["E", "F", "W"]

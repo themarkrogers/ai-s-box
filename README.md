@@ -2,7 +2,15 @@
 
 ## Installation
 
-This project requires Python3.12 (not Python3.13).
+This project requires Python 3.12 (not Python 3.13).
+
+Install [uv](https://docs.astral.sh/uv/), then sync dependencies into a local `.venv`:
+
+```
+make install
+```
+
+This runs `uv sync` using the locked dependency set in `uv.lock`.
 
 
 ## Introduction
@@ -48,8 +56,7 @@ Useful AI links:
 ## Linting
 
 ```
-black .
+ruff check .
+ruff format .
 mypy .
-flake8 .
-pylint .
 ```
