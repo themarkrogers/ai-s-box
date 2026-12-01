@@ -56,7 +56,7 @@ wiring new generation code to scoring.
 
 ## Invariants and pitfalls
 
-* `requires-python = ">=3.12,<3.13"` -- do not bump to 3.13 without an explicit project decision.
+* `requires-python = ">=3.13"`
 * `evaluate_s_box` flattens `list[list[str]]` row-major. Symbols parse as hex, then binary, then an
   arbitrary string-to-int map. Hex-before-binary means DES-style tokens like `"0010"` become `16`,
   not `2`; `tests/test_evaluate_s_box.py::test_evaluate_s_box_with_des` currently raises

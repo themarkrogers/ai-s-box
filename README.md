@@ -32,7 +32,7 @@ raw WHT peak rather than a published nonlinearity score.
 
 ## Run it
 
-Requires Python 3.12 (not 3.13). Install [uv](https://docs.astral.sh/uv/), then:
+Requires Python 3.13 (at least). Install [uv](https://docs.astral.sh/uv/), then:
 
 ```bash
 make install
