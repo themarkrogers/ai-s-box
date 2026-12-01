@@ -1,0 +1,9 @@
+---
+description: Limit directory scope
+alwaysApply: true
+---
+
+# Disk Location Limitation
+
+- Only read and write files that are in `~/Documents/Repos/ai-s-box/`
+- Never read or write files outside of this directory
