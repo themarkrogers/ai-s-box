@@ -1,62 +1,62 @@
 # AI S-Box
 
-## Installation
+Experimental tooling that asks an LLM to propose cryptographic S-boxes, then scores candidates with
+classical differential and linear metrics.
 
-This project requires Python 3.12 (not Python 3.13).
+You are in the right place if you want to:
 
-Install [uv](https://docs.astral.sh/uv/), then sync dependencies into a local `.venv`:
+* score a candidate S-box table with difference-distribution and Walsh-Hadamard metrics
+* experiment with LLM / DSPy / TextGrad prompts that emit `list[list[str]]` S-box tables
+* explore non-power-of-two alphabet sizes (for example 5^3 ... 11^3) that classical bit-oriented
+  generators rarely target
 
+## Example
+
+Pass a known S-box as a 2D table of hex strings into `evaluate_s_box`. For the Rijndael / AES S-box
+(`8`-bit in, `8`-bit out), evaluation reports domain consistency, differential uniformity via the
+maximum nonzero DDT entry, and a linear-correlation summary:
+
+```text
+domain_size: 256
+expected_domain_size: 256
+domain_consistency: True
+range_consistency: True
+max_ddt_entry: 4
+max_linear_correlation: 1.0
+is_bent: False
 ```
+
+`max_ddt_entry: 4` matches the well-known differential uniformity of the AES S-box. The returned
+`max_linear_correlation` currently includes the trivial Walsh coefficient, so treat that field as a
+raw WHT peak rather than a published nonlinearity score.
+
+## Run it
+
+Requires Python 3.12 (not 3.13). Install [uv](https://docs.astral.sh/uv/), then:
+
+```bash
 make install
+make test
 ```
 
-This runs `uv sync` using the locked dependency set in `uv.lock`.
+`make test` runs the AES sample in `tests/test_evaluate_s_box.py` with `PYTHONPATH=.` and prints
+the same style of metrics.
 
+LLM generation paths (`src/agent-s-box.py`, `notebooks/generate_s_box.ipynb`) need a configured
+model backend (Ollama and/or `OPEN_AI_API_KEY` in `.env`) and are still exploratory.
 
-## Introduction
+## How it works
 
-The goal of this project is to use an LLM to generate a few cryptographically secure S-Boxes.
+Evaluation lives in `src/evaluate_s_box.py`. Generation scripts and notebooks build prompts from
+`data/system_prompt.txt` and known tables under `data/`, call an LLM, and are intended to feed
+candidate tables back into evaluation. See [Architecture](docs/architecture/README.md).
 
-Specifically, I want to generate S-Boxes that fit these criteria:
-* Input Length: 3, Output Length: 3, Num Symbols: 125 (5^3)
-* Input Length: 3, Output Length: 3, Num Symbols: 216 (6^3)
-* Input Length: 3, Output Length: 3, Num Symbols: 343 (7^3)
-* Input Length: 3, Output Length: 3, Num Symbols: 512 (8^3)
-* Input Length: 3, Output Length: 3, Num Symbols: 729 (9^3)
-* Input Length: 3, Output Length: 3, Num Symbols: 1000 (10^3)
-* Input Length: 3, Output Length: 3, Num Symbols: 1331 (11^3)
+## Documentation
 
-Bonus Points if I can also generate s-boxes for these criteria
-* Input Length: 3, Output Length: 3, Num Symbols: 150 (5x5x6)
-* Input Length: 3, Output Length: 3, Num Symbols: 175 (5x5x8)
-* Input Length: 3, Output Length: 3, Num Symbols: 180 (5x6x6)
-* Input Length: 3, Output Length: 3, Num Symbols: 210 (5x6x7)
-* Input Length: 3, Output Length: 3, Num Symbols: 225 (5x6x9)
-* Input Length: 3, Output Length: 3, Num Symbols: 250 (5x5x10)
-* Input Length: 3, Output Length: 3, Num Symbols: 252 (6x6x7)
-* Input Length: 3, Output Length: 3, Num Symbols: 275 (5x5x11)
-* Input Length: 3, Output Length: 3, Num Symbols: 294 (6x7x7)
+* [Architecture](docs/architecture/README.md) -- components, data flow, research targets
+* [AGENTS.md](AGENTS.md) -- commands and constraints for coding agents
+* [ToDo](docs/ToDo.md) -- open research notes
 
+## License
 
-## Resources
-
-Useful cryptography links:
-* https://en.wikipedia.org/wiki/S-box
-* https://en.wikipedia.org/wiki/Rijndael_S-box
-* https://en.wikipedia.org/wiki/DES_supplementary_material
-
-Useful AI links:
-* [DSPy tutorial 1](https://www.youtube.com/watch?v=41EfOY0Ldkc)
-* [DSPy tutorial 2](https://www.youtube.com/watch?v=_ROckQHGHsU)
-* [TextGrad tutorial](https://www.youtube.com/watch?v=Qks4UEsRwl0)
-
-
-# Maintenance
-
-## Linting
-
-```
-ruff check .
-ruff format .
-mypy .
-```
+[GNU Affero General Public License v3.0](LICENSE)
