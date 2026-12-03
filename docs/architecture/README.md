@@ -32,7 +32,7 @@ flowchart LR
 
 | Component | Responsibility |
 | --- | --- |
-| `src/evaluate_s_box.py` | Flatten a 2D symbol table, compute DDT / WHT when domains are bit-sized, return a metrics dict |
+| `src/evaluate_s_box.py` | Flatten a 2D symbol table; score XOR DDT / WHT on `2**k` domains and `(Z/nZ)**3` modular / character-sum metrics on cube domains; return a metrics dict |
 | `src/utils.py` + `data/` | Build prompts from the system template and known S-boxes; parse LLM Python/`s_box` output; call Ollama |
 | `src/dspy_utils.py` + `notebooks/generate_s_box.ipynb` | DSPy module / BootstrapFewShot with a metric adapter over `evaluate_s_box` |
 | `src/agent-s-box.py` | CLI PoC entry (default parameters `3,3,125`): candidate + metrics, or a clear parse/LM error |
@@ -50,11 +50,26 @@ Scoring should not depend on DSPy, Ollama, or notebooks.
   other tokens get an ad hoc integer mapping inside the evaluator. Use `symbol_encoding="binary"`
   for DES-style width-padded binary tokens.
 * **Parameters** -- `input_length`, `output_length`, `num_unique_symbols` describe the intended
-  alphabet in prompts. The evaluator's DDT/WHT path treats `num_input_length` / `num_output_length`
-  as bit widths when checking `2**n` domains.
-* **Metrics** -- `domain_consistency`, `range_consistency`, `max_ddt_entry`,
+  alphabet in prompts. The evaluator's XOR DDT/WHT path treats `num_input_length` /
+  `num_output_length` as bit widths when checking `2**n` domains. Product-group scoring infers
+  cube edge `n` from `domain_size == n**3` (not from `num_input_length`) and requires
+  `num_unique_symbols == domain_size`.
+* **Metrics (XOR / bit-oriented)** -- `domain_consistency`, `range_consistency`, `max_ddt_entry`,
   `max_linear_correlation`, `is_bent`. See the function docstring in `evaluate_s_box.py`.
-  `max_ddt_entry` / `max_linear_correlation` are `None` when XOR metrics do not apply.
+  `max_ddt_entry` / `max_linear_correlation` are `None` when XOR metrics do not apply; those keys
+  are never overloaded with product-group meaning.
+* **Metrics (product-group / Cubigma-facing)** -- when `domain_size` is a perfect cube `n**3`
+  (`n >= 2`), `num_unique_symbols == domain_size`, and every parsed output lies in
+  `0 .. n**3 - 1`:
+  * `cube_edge` -- the integer `n`
+  * `product_group_embedding` -- currently `integer_index_base_n_le`: flat index `v` maps to
+    `(v % n, (v // n) % n, v // n**2)` in `(Z/nZ)**3` (parsed cell integers use the same map)
+  * `max_modular_ddt_entry` -- max DDT count for nonzero input differences under componentwise
+    mod-`n` addition/subtraction
+  * `max_character_sum_correlation` -- max `|W(α, β)| / n**3` over nontrivial additive characters
+    of `(Z/nZ)**3` (trivial `(0, 0)` excluded)
+  Otherwise those product-group fields are `None`. For Cubigma ranking, prefer these keys even when
+  `n = 8` also populates XOR metrics (`512 = 2**9`).
 
 ## Research targets
 
@@ -64,9 +79,12 @@ The project goal is to produce cryptographically strong S-boxes for uncommon siz
 * bonus mixed alphabets such as `5x5x6`, `5x5x8`, `5x6x6`, and similar products listed in the
   original project notes
 
-Those sizes often are not `2**k` domains. Bridging non-power-of-two alphabets to (or around) the
-current XOR DDT / WHT evaluator is an open design problem. The PoC documents skips; it does not
-invent XOR scores for domains such as `125`. Follow-on metric work is listed in
+Primary `n**3` alphabets are scored with the `(Z/nZ)**3` product-group metrics above (see
+[FEAT-01](../FEAT-01_non-power-of-two-metrics.md)). XOR DDT / WHT remain `None` when the domain is
+not `2**k`; the evaluator does not invent bit-oriented scores for sizes such as `125`. Fitness /
+prompt wiring for those keys is [FEAT-02](../FEAT-02_research-size-fitness.md); multi-`n` coverage
+is [FEAT-03](../FEAT-03_primary-n-cubed-targets.md); mixed products are
+[FEAT-04](../FEAT-04_mixed-alphabet-s-boxes.md). Broader backlog notes remain in
 [roadmap.sh](../roadmap.sh). Non-LLM generators and external analyzers are summarized in
 [alternative-approaches.md](../alternative-approaches.md).
 

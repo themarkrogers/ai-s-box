@@ -1,17 +1,28 @@
-"""Cryptographic S-box scoring (DDT, WHT, bent check).
+"""Cryptographic S-box scoring (XOR DDT / WHT, and (Z/nZ)**3 product-group metrics).
 
 XOR-based DDT and Walsh-Hadamard metrics run only when the flattened table has
 ``domain_size == 2**num_input_length`` (and WHT also requires range consistency with
-``2**num_output_length``). Research-target alphabets such as ``5**3 == 125`` are not
-power-of-two domains; those metrics are skipped (returned as ``None``) rather than
-inventing a non-XOR model.
+``2**num_output_length``). Those XOR keys stay ``None`` when the bit-oriented path does not
+apply; they are never overloaded with a different mathematical meaning.
+
+When ``domain_size`` is a perfect cube ``n**3`` (``n >= 2``), ``num_unique_symbols`` equals that
+domain size, and every parsed output lies in ``0 .. n**3 - 1``, the evaluator also scores
+differential / linear strength over the abelian product group ``(Z/nZ)**3`` used by Cubigma-style
+cube coordinates. See ``PRODUCT_GROUP_EMBEDDING`` and the ``max_modular_ddt_entry`` /
+``max_character_sum_correlation`` result keys.
 """
 
 from __future__ import annotations
 
+import cmath
+import math
 from typing import Literal
 
 SymbolEncoding = Literal["auto", "hex", "binary", "map"]
+
+# Flat integer index v in 0..n**3-1 embeds as little-endian base-n coordinates
+# (v % n, (v // n) % n, v // n**2) in (Z/nZ)**3. Parsed table cells use the same map.
+PRODUCT_GROUP_EMBEDDING = "integer_index_base_n_le"
 
 
 def compute_ddt(sbox, n_bits, num_output_length: int):
@@ -108,6 +119,120 @@ def _parse_symbol(
             return symbol_to_int[symbol]
 
 
+def _cube_edge(domain_size: int) -> int | None:
+    """Return n when domain_size == n**3 for an integer n >= 2; otherwise None."""
+    if domain_size < 8:
+        return None
+    n = round(domain_size ** (1.0 / 3.0))
+    if n >= 2 and n**3 == domain_size:
+        return n
+    return None
+
+
+def index_to_coords(index: int, n: int) -> tuple[int, int, int]:
+    """Embed flat index into (Z/nZ)**3 via little-endian base-n digits."""
+    return (index % n, (index // n) % n, index // (n * n))
+
+
+def coords_to_index(coords: tuple[int, int, int], n: int) -> int:
+    """Inverse of :func:`index_to_coords`."""
+    c0, c1, c2 = coords
+    return c0 + n * c1 + n * n * c2
+
+
+def _add_coords(left: tuple[int, int, int], right: tuple[int, int, int], n: int) -> tuple[int, int, int]:
+    return ((left[0] + right[0]) % n, (left[1] + right[1]) % n, (left[2] + right[2]) % n)
+
+
+def _sub_coords(left: tuple[int, int, int], right: tuple[int, int, int], n: int) -> tuple[int, int, int]:
+    return ((left[0] - right[0]) % n, (left[1] - right[1]) % n, (left[2] - right[2]) % n)
+
+
+def _dot_coords(left: tuple[int, int, int], right: tuple[int, int, int]) -> int:
+    return left[0] * right[0] + left[1] * right[1] + left[2] * right[2]
+
+
+def compute_modular_ddt_max(sbox: list[int], n: int) -> int:
+    """Max DDT entry over nonzero input differences under componentwise mod-n arithmetic."""
+    domain_size = n**3
+    max_entry = 0
+    for delta_idx in range(1, domain_size):
+        delta = index_to_coords(delta_idx, n)
+        counts = [0] * domain_size
+        for x_idx in range(domain_size):
+            x = index_to_coords(x_idx, n)
+            x2_idx = coords_to_index(_add_coords(x, delta, n), n)
+            y = index_to_coords(sbox[x_idx], n)
+            y2 = index_to_coords(sbox[x2_idx], n)
+            out_diff = _sub_coords(y2, y, n)
+            counts[coords_to_index(out_diff, n)] += 1
+        max_entry = max(max_entry, max(counts))
+    return max_entry
+
+
+def _dft_1d_inplace(column: list[complex], n: int) -> None:
+    """Naive length-n DFT with primitive root ``exp(2πi / n)``."""
+    original = list(column)
+    for k in range(n):
+        total = 0j
+        for j, value in enumerate(original):
+            total += value * cmath.exp(2j * math.pi * k * j / n)
+        column[k] = total
+
+
+def _fft3_product_group(values: list[complex], n: int) -> list[complex]:
+    """3D DFT on ``(Z/nZ)**3`` for a length-``n**3`` array in little-endian flat order."""
+    cube = [[[values[coords_to_index((c0, c1, c2), n)] for c2 in range(n)] for c1 in range(n)] for c0 in range(n)]
+
+    for c1 in range(n):
+        for c2 in range(n):
+            column = [cube[c0][c1][c2] for c0 in range(n)]
+            _dft_1d_inplace(column, n)
+            for c0 in range(n):
+                cube[c0][c1][c2] = column[c0]
+
+    for c0 in range(n):
+        for c2 in range(n):
+            column = [cube[c0][c1][c2] for c1 in range(n)]
+            _dft_1d_inplace(column, n)
+            for c1 in range(n):
+                cube[c0][c1][c2] = column[c1]
+
+    for c0 in range(n):
+        for c1 in range(n):
+            column = [cube[c0][c1][c2] for c2 in range(n)]
+            _dft_1d_inplace(column, n)
+            for c2 in range(n):
+                cube[c0][c1][c2] = column[c2]
+
+    return [cube[c0][c1][c2] for c2 in range(n) for c1 in range(n) for c0 in range(n)]
+
+
+def compute_character_sum_max_correlation(sbox: list[int], n: int) -> float:
+    """Max |W(α, β)| / n**3 over nontrivial additive characters of ``(Z/nZ)**3``.
+
+    ``W(α, β) = sum_x χ_α(x) conj(χ_β(S(x)))`` with ``χ_γ(z) = exp(2πi <γ, z> / n)``.
+    The trivial coefficient ``(α, β) = (0, 0)`` is excluded so the score is useful for ranking.
+    """
+    domain_size = n**3
+    max_abs = 0.0
+
+    for beta_idx in range(domain_size):
+        beta = index_to_coords(beta_idx, n)
+        # f(x) = conj(χ_β(S(x))) = exp(-2πi <β, S(x)> / n)
+        spatial = [
+            cmath.exp(-2j * math.pi * (_dot_coords(beta, index_to_coords(sbox[x_idx], n)) % n) / n)
+            for x_idx in range(domain_size)
+        ]
+        spectrum = _fft3_product_group(spatial, n)
+        for alpha_idx, value in enumerate(spectrum):
+            if alpha_idx == 0 and beta_idx == 0:
+                continue
+            max_abs = max(max_abs, abs(value))
+
+    return max_abs / domain_size
+
+
 def evaluate_s_box(
     s_box: list[list[str]],
     num_input_length: int,
@@ -118,9 +243,10 @@ def evaluate_s_box(
 ) -> dict:
     """
     Evaluate and score an S-box based on:
-      1) Difference Distribution Table (DDT) & differential uniformity
-      2) Walsh-Hadamard Transform (WHT) & linear correlation
-      3) Bent function check (if n->n/2 bits)
+      1) XOR Difference Distribution Table (DDT) & differential uniformity (``2**k`` domains)
+      2) XOR Walsh-Hadamard Transform (WHT) & linear correlation (``2**k`` domains)
+      3) Bent function check (if n->n/2 bits on the XOR path)
+      4) ``(Z/nZ)**3`` modular DDT / character-sum correlation when the domain is a cube
 
     :param s_box: 2D array of output symbols. Dimensions depend on how the S-box was generated.
     :param num_input_length: bit width of the input for XOR DDT / WHT (power-of-two path).
@@ -129,9 +255,11 @@ def evaluate_s_box(
     :param symbol_encoding: how to parse cell strings -- ``"auto"`` (hex then binary then map),
         ``"hex"``, ``"binary"``, or ``"map"``. Use ``"binary"`` for DES-style tokens like
         ``"0010"`` so they are not misread as hex.
-    :return: A dictionary of evaluation metrics. ``max_ddt_entry`` / ``max_linear_correlation``
-        are ``None`` when the XOR model does not apply (non-``2**k`` domain or inconsistent
-        range).
+    :return: A dictionary of evaluation metrics. XOR keys ``max_ddt_entry`` /
+        ``max_linear_correlation`` are ``None`` when the bit-oriented model does not apply.
+        Product-group keys use cube edge ``n`` inferred from ``domain_size == n**3`` (not from
+        ``num_input_length``), and require ``num_unique_symbols == domain_size``. Embedding id is
+        ``PRODUCT_GROUP_EMBEDDING``.
     """
 
     # -------------------------------------------------------------------------
@@ -229,10 +357,28 @@ def evaluate_s_box(
     if max_linear_correlation is not None:
         bent_flag = is_bent(num_input_length, num_output_length, max_linear_correlation)
 
-    # 5. Synthesize
-    # num_unique_symbols is accepted for API compatibility with generators / prompts;
-    # classical XOR metrics do not consume it directly.
-    _ = num_unique_symbols
+    # -------------------------------------------------------------------------
+    # 5. Product-group metrics over (Z/nZ)**3 when domain_size is a cube.
+    #    Cube edge n is inferred from domain_size, not from num_input_length.
+    # -------------------------------------------------------------------------
+    cube_edge = None
+    max_modular_ddt_entry = None
+    max_character_sum_correlation = None
+    product_group_embedding = None
+    inferred_edge = _cube_edge(domain_size)
+    # Require num_unique_symbols == domain_size so bit-oriented tables whose width is only
+    # accidentally a cube (e.g. DES domain 64 = 4**3 with a 16-symbol range) stay on XOR only.
+    if (
+        inferred_edge is not None
+        and num_unique_symbols == domain_size
+        and all(0 <= value < domain_size for value in sbox_list)
+    ):
+        cube_edge = inferred_edge
+        product_group_embedding = PRODUCT_GROUP_EMBEDDING
+        max_modular_ddt_entry = compute_modular_ddt_max(sbox_list, cube_edge)
+        max_character_sum_correlation = compute_character_sum_max_correlation(sbox_list, cube_edge)
+
+    # 6. Synthesize
     results = {
         "domain_size": domain_size,
         "expected_domain_size": expected_domain_size,
@@ -241,6 +387,10 @@ def evaluate_s_box(
         "max_ddt_entry": max_ddt_entry if ddt else None,
         "max_linear_correlation": max_linear_correlation,
         "is_bent": bent_flag,
+        "cube_edge": cube_edge,
+        "product_group_embedding": product_group_embedding,
+        "max_modular_ddt_entry": max_modular_ddt_entry,
+        "max_character_sum_correlation": max_character_sum_correlation,
     }
 
     return results
