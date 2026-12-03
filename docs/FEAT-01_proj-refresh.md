@@ -16,15 +16,20 @@ After this refresh:
 
 * A new contributor can install, lint, and run a meaningful evaluation gate with documented
   commands and green expected outcomes.
-* At least one generation entry path produces a parseable `list[list[str]]` candidate, feeds it to
-  `evaluate_s_box`, and reports metrics without path or import failures.
-* Project layout, dependency groups, and agent/docs guidance match what actually works today,
-  including explicit limits of XOR DDT / WHT on research-target sizes.
-* Best-practice hygiene that unblocks research is in place: installable imports or a single
-  supported `PYTHONPATH` convention, runtime vs exploratory dependency separation, assertion-based
-  tests for known S-boxes, and tutorial scratchpads that do not break project gates.
-* The refresh plan accounts for modern S-box search practice (evolutionary / constructive baselines
-  and current DSPy metric/optimizer usage) without pretending those are already implemented.
+* An LLM / DSPy generation path can attempt a proof-of-concept `3 x 3` S-box (e.g., parameters
+  `3,3,125`), produce a parseable `list[list[str]]` candidate (or a clear parse/LM error), feed
+  successes to `evaluate_s_box`, and report whatever metrics that function returns today.
+* Project layout, dependency groups, and agent/docs guidance match what actually works, including
+  explicit documentation that XOR DDT / WHT skip on research-target (non-`2**k`) sizes for this PoC.
+* Best-practice hygiene is in place: a single supported import convention, runtime vs exploratory
+  dependency separation, assertion-based tests for known power-of-two S-boxes, and no tutorial
+  scratchpads breaking project gates.
+* Follow-on research is captured outside the PoC code path:
+  * `docs/` includes an alternatives document describing one or more non-LLM/DSPy approaches
+    (evolutionary / constructive / external tooling) with pointers such as Sage `SBox`,
+    `sboxanalyzer`, and `dynSboxGA`.
+  * `docs/roadmap.sh` records additional planned functionality beyond this PoC (richer metrics,
+    larger alphabets, adopting external baselines, etc.).
 
 ## Current Behavior
 
@@ -54,6 +59,7 @@ Broken or incomplete generation path:
 * `notebooks/generate_s_box.ipynb` imports those helpers, leaves known-good examples empty, and
   uses legacy `dspy.OpenAI` configuration. `src/dspy_tutorial.py` and `src/textgrad_tutorial.py`
   are unfinished tutorial scratchpads; `make lint` fails on them (`F821` and related issues).
+  `notebooks/dspy_tutorial.ipynb` is the same class of exploratory scratchpad.
 * `tool.uv.package = false` and there is no `src/__init__.py`; imports rely on `PYTHONPATH=.`.
 * Runtime dependencies include heavy or unused packages for the core path (`torch`, `fuzzywuzzy`,
   `python-Levenshtein`, Jupyter stack). `mypy` is pinned but aborts with an internal error and is
@@ -62,32 +68,40 @@ Broken or incomplete generation path:
 Modern context relative to the stated goals:
 
 * Literature and available tooling treat evolutionary / constructive search plus dedicated
-  analyzers (e.g., Sage `SBox`, `sboxanalyzer`, GA-based generators) as the mature path for strong
-  bit-oriented S-boxes. This repo's differentiator is uncommon, often non-`2**k`, alphabets plus
-  LLM-assisted proposal -- which the current evaluator and generation loop do not yet support
-  together.
+  analyzers (e.g., Sage `SBox`, `sboxanalyzer`, GA-based generators such as `dynSboxGA`) as the
+  mature path for strong bit-oriented S-boxes. This repo's near-term PoC stays on LLM / DSPy for
+  uncommon alphabets; alternatives belong in docs for this ticket, not as the primary generator.
 * Current DSPy still offers `BootstrapFewShot` and related optimizers, but expects a real metric
   adapter and LM configuration (`dspy.LM` / settings), not a direct pass of `evaluate_s_box` and
   unused retrieval.
 
 ## Requirements
 
-* Assess and document how the current setup does and does not achieve the project goals (captured
-  in this ticket's Current Behavior; keep AGENTS / architecture docs aligned after code changes).
-* Refresh project files so install, lint, evaluation, and one generation entry path work with
-  current tooling and APIs.
-* Apply best practices where they clearly support those goals: dependency hygiene, reliable
-  imports/paths, assertion-based tests for known reference S-boxes, and gates that fail only on
-  intentional project surface area.
-* Explicitly consider modern alternatives (evolutionary / constructive baselines, external
-  analyzers, current DSPy optimizer+metric patterns) in the implementation choices for generation
-  and scoring integration -- without inventing a new product mission.
+* Refresh install, lint, evaluation, and the LLM / DSPy generation path so a `3 x 3` PoC attempt
+  runs without path or import failures and reports `evaluate_s_box` metrics (including documented
+  skips on non-`2**k` domains).
+* Keep power-of-two evaluation solid with assertion-based tests for known reference S-boxes.
+* Apply best practices that clearly support that PoC: dependency hygiene, reliable imports/paths,
+  and gates that fail only on the supported project surface.
+* Remove `src/*_tutorial.py`; before removal, preserve any project-valuable patterns or notes into
+  supported files (repaired DSPy helpers, architecture / alternatives docs, or `docs/roadmap.sh`)
+  so knowledge is not lost with the scratchpads.
+* Add a `docs/` alternatives document that details one or more approaches other than LLM / DSPy,
+  including consideration of external resources such as Sage `SBox`, `sboxanalyzer`, and
+  `dynSboxGA` (value, fit for non-`2**k` targets, and adoption cost -- not mandatory wiring into
+  the PoC runtime).
+* Add `docs/roadmap.sh` for planned functionality beyond this PoC (metric models for non-`2**k`
+  domains, scaling past the first 3D attempt, optional adoption of external baselines, etc.).
+* Align `README.md`, `AGENTS.md`, and `docs/architecture/README.md` with the repaired commands,
+  LLM / DSPy ownership, metric limits, and pointers to the alternatives doc and roadmap.
 
 ## Non-Goals
 
 * Redesigning cryptographic formulas inside `evaluate_s_box` solely for neatness.
-* Productionizing or silently deleting tutorial scratchpads as part of unrelated fixes; their fate
-  is an open question below.
+* Implementing a new non-`2**k` differential / linear metric model, or otherwise increasing
+  scoring-algorithm complexity beyond documenting current skip behavior.
+* Implementing evolutionary / constructive / GA generators or wrapping external analyzers as
+  runtime dependencies in this ticket (document and roadmap only).
 * Claiming cryptographically "secure" S-boxes for non-`2**k` alphabets without a defined metric
   model.
 * Adding CI hosting, packaging to PyPI, or a UI unless required to satisfy the refresh behaviors
@@ -96,41 +110,27 @@ Modern context relative to the stated goals:
 ## Constraints
 
 * Keep cryptographic scoring ownership in `src/evaluate_s_box.py`; callers consume its result dict.
-* Keep prompt templates and reference tables in `data/` (plus helpers in `src/utils.py` or a
-  deliberate DSPy replacement path).
+* Keep prompt templates and reference tables in `data/` (plus helpers in `src/utils.py` or the
+  DSPy path that deliberately uses them).
+* Primary generation strategy for this ticket is LLM / DSPy (Ollama and/or OpenAI-compatible).
 * `requires-python = ">=3.13"`; prefer `uv` / Makefile workflows already established.
 * Do not commit `.env` or secrets (`OPEN_AI_API_KEY`).
-* XOR DDT / WHT remain valid only for power-of-two domains unless a separate, explicit metric
-  design is chosen.
+* XOR DDT / WHT remain valid only for power-of-two domains; do not invent XOR scores for PoC
+  sizes such as `125`.
 
 ## Assumptions
 
-* The research targets in `docs/architecture/README.md` remain the north star for "success," even
-  if full metric support for those sizes is deferred.
+* The research targets in `docs/architecture/README.md` remain the north star; this ticket is a
+  PoC slice (LLM / DSPy + working gates + honest metric limits), not full target coverage.
 * Partial tooling refresh already on the revive branch (`uv`, `ruff`, bootstrap docs) is kept and
   extended rather than reverted.
-* Ollama and/or an OpenAI-compatible API remain acceptable LLM backends for exploratory generation.
-
-## Open Questions
-
-1. **Primary generation strategy for this refresh:** Repair the LLM / DSPy proposal path only, or
-   introduce a non-LLM search baseline (evolutionary / constructive / random+filter) as the
-   reliable generator with LLM assistance optional? This changes architecture, dependencies, and
-   what "one working generation path" means.
-2. **Non-power-of-two metrics:** Is defining and implementing scoring for domains such as `125`
-   in scope here, or deferred to a follow-on ticket while this refresh only documents the gap and
-   keeps power-of-two evaluation solid?
-3. **Tutorial scratchpads** (`src/*_tutorial.py`, `notebooks/dspy_tutorial.ipynb`, checkpoints):
-   exclude from lint/test gates, move under an `experiments/` (or similar) tree, or remove?
-4. **External packages:** Stay self-contained for evaluation, or optionally compare / wrap
-   analyzers such as Sage `SBox` / `sboxanalyzer` (and note GA generators such as dynSboxGA) as
-   baselines? Adoption would change dependency weight and source-of-truth rules for metrics.
+* Existing `data/system_prompt.txt` guidance (emit Python that builds the S-box) is an acceptable
+  default output contract unless repair work finds a clearer parseable-table contract.
+* Valuable content in `src/dspy_tutorial.py` / `src/textgrad_tutorial.py` is mostly learning-pattern
+  and reference-link material (BootstrapFewShot metric shape, `dspy.Suggest`, TextGrad loop);
+  S-box-specific intent already lives mainly in `src/dspy_utils.py` and architecture docs.
 
 ## Proposed Implementation
-
-Resolve the open questions first; default implementation below assumes (unless decided otherwise)
-LLM path repair plus solid evaluation/tooling, with modern alternatives documented and only adopted
-where they directly unblock the chosen generation strategy.
 
 ### Evaluation core (`src/evaluate_s_box.py`, `tests/`)
 
@@ -141,9 +141,8 @@ where they directly unblock the chosen generation strategy.
 * Fix or clearly parameterize symbol parsing so DES-style binary tokens in `data/des-forward.tsv`
   are usable (binary-before-hex mode, width-aware parsing, or explicit encoding argument). Wire a
   DES test only after parsing is correct.
-* If non-`2**k` metrics are deferred (open question 2), document skip behavior in the docstring /
-  architecture notes and avoid fake XOR results. If in scope, design the alphabet model explicitly
-  before coding.
+* Document non-`2**k` skip behavior in the evaluator docstring and architecture notes; do not add
+  fake XOR results for domains such as `125`.
 * Switch `make test` to `pytest` (or `uv run pytest`) once assertions exist; keep a thin smoke
   target only if still useful.
 
@@ -152,64 +151,77 @@ where they directly unblock the chosen generation strategy.
 * Resolve data paths from the repo or package root (e.g., `pathlib` relative to file location),
   using the real `rijndael-forward.tsv` / `rijndael-reverse.tsv` names.
 * Make `create_system_prompt` / `get_s_box_for` return structured enough output that a caller can
-  attempt to parse a `list[list[str]]` (or Python code that builds one), then call `evaluate_s_box`.
-* Update `agent-s-box.py` into a minimal CLI-style entry: parameters in, candidate + metrics out,
-  with clear errors when the model or parse fails.
+  attempt to parse a `list[list[str]]` (or execute/extract from Python that builds one), then call
+  `evaluate_s_box`.
+* Update `agent-s-box.py` into a minimal CLI-style PoC entry aimed at `3 x 3` parameters (defaults
+  may remain `3,3,125`): parameters in, candidate + metrics out, with clear errors when the model
+  or parse fails.
 * Align `data/system_prompt.txt` examples with actual table dimensions and the chosen output
-  contract (table vs code-that-returns-table).
+  contract.
 
 ### DSPy path (`src/dspy_utils.py`, `notebooks/generate_s_box.ipynb`)
 
 * Replace direct `metric=evaluate_s_box` with an adapter that maps DSPy example/prediction into a
-  score or boolean suitable for `BootstrapFewShot` (parse table, call evaluator, reduce metrics to
-  a fitness).
-* Remove or replace unused `dspy.Retrieve` unless a retriever over known S-boxes is intentionally
-  configured.
+  score or boolean suitable for `BootstrapFewShot` (parse table, call evaluator, reduce available
+  metrics to a fitness -- including honest handling when DDT / WHT are `None`).
+* Remove unused `dspy.Retrieve` unless a retriever over known S-boxes is intentionally configured.
 * Update LM configuration to current DSPy practices; load few-shot demos from `data/` rather than
   empty notebook placeholders.
-* Keep notebook as an experiment driver over library code, not a second divergent implementation.
+* Keep `notebooks/generate_s_box.ipynb` as an experiment driver over library code, not a second
+  divergent implementation.
+* When deleting tutorials, fold any still-useful DSPy patterns (metric `(example, pred, trace)`
+  shape, assertion/`Suggest` ideas, TextGrad-as-future-optimizer notes) into this module's docs,
+  the alternatives document, or `docs/roadmap.sh` as appropriate.
+
+### Tutorial removal (`src/*_tutorial.py`, related scratchpads)
+
+* Delete `src/dspy_tutorial.py` and `src/textgrad_tutorial.py` after preserving valuable notes as
+  above.
+* Ensure `make lint` no longer fails because of those files. If `notebooks/dspy_tutorial.ipynb`
+  (or checkpoints) still break the supported gate, remove or exclude them the same way -- they are
+  not a product surface.
+* Update `AGENTS.md` / architecture layout tables so they no longer list the deleted tutorials as
+  live modules.
 
 ### Dependency and packaging hygiene (`pyproject.toml`, Makefile, import layout)
 
-* Split dependencies: core runtime (evaluator + chosen generation stack) vs optional LLM/notebook
-  groups vs dev (ruff, pytest, coverage). Drop or demote unused heavy deps (`torch`, `fuzzywuzzy`,
-  etc.) unless a chosen path needs them.
-* Decide install mode: either enable packaging so `src` imports work via `uv sync`, or keep
-  `package = false` and standardize on `PYTHONPATH=.` / `uv run` everywhere (Makefile, docs,
-  notebooks).
-* Exclude exploratory tutorials from default lint, or relocate them per open question 3, so
-  `make lint` is a trustworthy gate on the supported surface.
-* Drop or replace broken `mypy` pin until a working checker is chosen; do not leave a fake gate.
+* Split dependencies: core runtime (evaluator + LLM / DSPy stack needed for the PoC) vs optional
+  notebook group vs dev (ruff, pytest, coverage). Drop or demote unused heavy deps (`torch`,
+  `fuzzywuzzy`, etc.) unless the PoC path still needs them.
+* Keep a single documented import convention: either enable packaging so `src` imports work via
+  `uv sync`, or retain `package = false` with `PYTHONPATH=.` / `uv run` standardized in Makefile
+  and docs (existing AGENTS convention is acceptable).
+* Drop or replace the broken `mypy` pin until a working checker is chosen; do not leave a fake
+  gate.
 
-### Docs and research notes (`README.md`, `AGENTS.md`, `docs/architecture/README.md`, `docs/ToDo.md`)
+### Docs: refresh, alternatives, and roadmap
 
-* Refresh commands, entry points, and pitfalls to match the repaired paths and test gate.
-* Record the chosen generation strategy and any external-tool decision in architecture docs.
-* Expand `docs/ToDo.md` (or architecture open notes) with concrete pointers: Rijndael/algebraic
-  constructions for adaptation; evolutionary S-box search literature; optional analyzers /
-  generators -- framed as follow-on research, not unimplemented claims in the main README.
-
-### Modern alternatives (decision-driven, not speculative scaffolding)
-
-* If open question 1 selects a search baseline: add a small in-repo generator (random bijections /
-  heuristic search) scored by `evaluate_s_box` before investing in GA frameworks; only pull an
-  external generator if it fits the target alphabet sizes.
-* If open question 4 selects comparison mode: optional adapter that exports a candidate into an
-  external analyzer for cross-checks on power-of-two boxes, without replacing in-repo metrics as
-  source of truth unless explicitly decided.
-* Prefer metric-in-the-loop optimization (DSPy with a real fitness, or non-LLM search) over
-  one-shot unconstrained LLM emission as the long-term generation design.
+* Refresh `README.md`, `AGENTS.md`, and `docs/architecture/README.md` for repaired commands, the
+  LLM / DSPy PoC entry points, and explicit XOR DDT / WHT limits on research-target sizes.
+* Add an alternatives document under `docs/` (e.g., `docs/alternative-approaches.md`) that
+  describes at least one non-LLM/DSPy generation or analysis approach in enough detail to guide a
+  later ticket: problem fit, how it would plug into `evaluate_s_box`, and tradeoffs. Include
+  concrete external resources such as Sage `SBox`, `sboxanalyzer`, and `dynSboxGA` (what each is
+  good for, power-of-two bias, and why they are not the PoC runtime yet).
+* Add `docs/roadmap.sh` listing planned work beyond this PoC (non-`2**k` metric design, scaling
+  the 3D attempt, optional external-tool adoption, TextGrad or other optimizers, etc.). Fold
+  useful leftovers from `docs/ToDo.md` into the alternatives doc and/or roadmap, then leave
+  `ToDo.md` as a short pointer or retire redundant bullets so sources of truth stay clear.
+* Do not present unimplemented alternatives as current README capabilities.
 
 ## Manual Verification
 
-* `make install` completes; `make lint` passes on the supported surface.
+* `make install` completes; `make lint` passes on the supported surface (no failures from deleted
+  tutorials).
 * `make test` (or documented pytest command) asserts AES / Rijndael differential uniformity `4`
   and related consistency flags; exits non-zero on failure.
 * `create_system_prompt()` succeeds using on-disk `data/*.tsv` names.
-* Running the chosen generation entry (`agent-s-box` and/or repaired notebook/module) returns a
-  candidate table or a clear parse/LM error; on success, printed metrics come from `evaluate_s_box`.
-* For a non-power-of-two request such as `3,3,125`, behavior matches the decided scope: either
-  documented metric skips / explicit new metrics, not silent wrong XOR scores.
-* README / AGENTS commands match what actually runs; tutorial scratchpads do not break the default
-  gates.
+* Running the LLM / DSPy PoC entry (`agent-s-box` and/or repaired notebook/module) for `3 x 3`
+  (e.g., `3,3,125`) returns a candidate table or a clear parse/LM error; on success, printed
+  metrics come from `evaluate_s_box`, with DDT / WHT skipped or `None` rather than invented XOR
+  scores.
+* `docs/` contains the alternatives document (with external-resource notes) and `docs/roadmap.sh`
+  for post-PoC planned work; README / AGENTS / architecture commands and layout match what runs.
+* `src/dspy_tutorial.py` and `src/textgrad_tutorial.py` are gone; any preserved patterns live in
+  supported project files.
 * Secrets remain uncommitted; `.env` is still gitignored.
