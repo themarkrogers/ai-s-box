@@ -35,12 +35,14 @@ flowchart LR
 | `src/evaluate_s_box.py` | Flatten a 2D symbol table; score XOR DDT / WHT on `2**k` domains and `(Z/nZ)**3` modular / character-sum metrics on cube domains; return a metrics dict |
 | `src/utils.py` + `data/` | Build prompts from the system template and known S-boxes; parse LLM Python/`s_box` output; call Ollama |
 | `src/dspy_utils.py` + `notebooks/generate_s_box.ipynb` | DSPy module / BootstrapFewShot with a metric adapter over `evaluate_s_box` |
-| `src/agent-s-box.py` | CLI PoC entry (default parameters `3,3,125`): candidate + metrics, or a clear parse/LM error |
+| `src/primary_targets.py` | Primary `n**3` parameter mapping (`3,3,n**3` for `n` in `5..11`) and evaluation-only multi-target report helpers |
+| `src/agent-s-box.py` | CLI PoC entry (default `3,3,125`, or `--primary-targets` sweep): candidate + metrics, or a clear parse/LM error |
 
 Dependency direction in practice:
 
 `entry scripts / notebooks -> utils or dspy_utils -> LLM`, and independently
-`entry scripts / notebooks / tests -> evaluate_s_box`.
+`entry scripts / notebooks / tests -> primary_targets -> evaluate_s_box` (or directly to
+`evaluate_s_box`).
 
 Scoring should not depend on DSPy, Ollama, or notebooks.
 
@@ -79,12 +81,13 @@ The project goal is to produce cryptographically strong S-boxes for uncommon siz
 * bonus mixed alphabets such as `5x5x6`, `5x5x8`, `5x6x6`, and similar products listed in the
   original project notes
 
-Primary `n**3` alphabets are scored with the `(Z/nZ)**3` product-group metrics above (see
-[FEAT-01](../FEAT-01_non-power-of-two-metrics.md)). XOR DDT / WHT remain `None` when the domain is
-not `2**k`; the evaluator does not invent bit-oriented scores for sizes such as `125`. Fitness /
-prompt wiring for those keys is [FEAT-02](../FEAT-02_research-size-fitness.md); multi-`n` coverage
-is [FEAT-03](../FEAT-03_primary-n-cubed-targets.md); mixed products are
-[FEAT-04](../FEAT-04_mixed-alphabet-s-boxes.md). Broader backlog notes remain in
+Primary `n**3` alphabets use the prompt / CLI parameter triple
+`input_length=3`, `output_length=3`, `num_unique_symbols=n**3` and are scored with the
+`(Z/nZ)**3` product-group metrics above. XOR DDT / WHT remain `None` when the domain is not
+`2**k`; the evaluator does not invent bit-oriented scores for sizes such as `125`. Multi-`n`
+coverage and per-target reporting live in `src/primary_targets.py` and the
+`--primary-targets` CLI path ([FEAT-03](../FEAT-03_primary-n-cubed-targets.md)); mixed products
+are [FEAT-04](../FEAT-04_mixed-alphabet-s-boxes.md). Broader backlog notes remain in
 [roadmap.sh](../roadmap.sh). Non-LLM generators and external analyzers are summarized in
 [alternative-approaches.md](../alternative-approaches.md).
 
