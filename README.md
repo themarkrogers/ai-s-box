@@ -1,8 +1,8 @@
 # AI S-Box
 
-Experimental tooling that asks an LLM to propose cryptographic S-boxes, then scores candidates with
-classical XOR metrics on power-of-two domains and product-group modular / character-sum metrics on
-`(Z/aZ) x (Z/bZ) x (Z/cZ)` alphabets (including Cubigma-facing `n**3` cubes).
+Experimental tooling that asks an LLM to propose cryptographic S-boxes, then scores candidates with classical XOR
+metrics on power-of-two domains and product-group modular / character-sum metrics on `(Z/aZ) x (Z/bZ) x (Z/cZ)`
+alphabets (including Cubigma-facing `n**3` cubes).
 
 You are in the right place if you want to:
 
@@ -12,9 +12,8 @@ You are in the right place if you want to:
 
 ## Example
 
-Pass a known S-box as a 2D table of hex strings into `evaluate_s_box`. For the Rijndael / AES S-box
-(`8`-bit in, `8`-bit out), evaluation reports domain consistency and differential uniformity via
-the maximum nonzero DDT entry:
+Pass a known S-box as a 2D table of hex strings into `evaluate_s_box`. For the Rijndael / AES S-box (`8`-bit in, `8`-bit
+out), evaluation reports domain consistency and differential uniformity via the maximum nonzero DDT entry:
 
 ```text
 domain_size: 256
@@ -28,11 +27,11 @@ max_modular_ddt_entry: None
 ```
 
 `max_ddt_entry: 4` matches the well-known differential uniformity of the AES S-box. The returned
-`max_linear_correlation` currently includes the trivial Walsh coefficient, so treat that field as a
-raw WHT peak rather than a published nonlinearity score.
+`max_linear_correlation` currently includes the trivial Walsh coefficient, so treat that field as a raw WHT peak rather
+than a published nonlinearity score.
 
-For a research cube such as identity on domain `125` (`n = 5`), XOR metrics stay `None` and
-product-group scores populate instead:
+For a research cube such as identity on domain `125` (`n = 5`), XOR metrics stay `None` and product-group scores
+populate instead:
 
 ```text
 domain_size: 125
@@ -44,8 +43,8 @@ max_modular_ddt_entry: 125
 max_character_sum_correlation: 1.0
 ```
 
-Identity is a worst-case fixture (modular DDT peak equals the domain size). Stronger candidates
-drive those product-group peaks down. See [S-box metrics mathematics](docs/explanation/s-box-metrics.md).
+Identity is a worst-case fixture (modular DDT peak equals the domain size). Stronger candidates drive those
+product-group peaks down. See [S-box metrics mathematics](docs/explanation/s-box-metrics.md).
 
 ## Run it
 
@@ -57,9 +56,8 @@ make lint
 make test
 ```
 
-`make test` runs pytest for Rijndael / AES (`max_ddt_entry == 4`), DES with explicit binary symbol
-encoding, product-group cubes / mixed factors, and related helpers (`PYTHONPATH=.` is set by the
-Makefile / pytest config).
+`make test` runs pytest for Rijndael / AES (`max_ddt_entry == 4`), DES with explicit binary symbol encoding,
+product-group cubes / mixed factors, and related helpers (`PYTHONPATH=.` is set by the Makefile / pytest config).
 
 ### LLM PoC entry
 
@@ -82,18 +80,17 @@ PYTHONPATH=. uv run python src/agent-s-box.py --primary-targets
 PYTHONPATH=. uv run python src/agent-s-box.py --bonus-mixed --mixed-factors 5x5x6
 ```
 
-Notebook experiments: `make install-notebook`, then `notebooks/generate_s_box.ipynb`. DSPy helpers
-live in `src/dspy_utils.py`.
+Notebook experiments: `make install-notebook`, then `notebooks/generate_s_box.ipynb`. DSPy helpers live in
+`src/dspy_utils.py`.
 
 LLM paths need a configured backend (Ollama and/or `OPEN_AI_API_KEY` in `.env`). Never commit `.env`.
 
 ## How it works
 
 Evaluation lives in `src/evaluate_s_box.py`. Generation scripts and notebooks build prompts from
-`data/system_prompt.txt` and known tables under `data/`, call an LLM, parse a `list[list[str]]`
-(Python that assigns `s_box`), and feed candidates into evaluation. Primary / mixed research-target
-helpers live in `src/primary_targets.py` and `src/mixed_targets.py`. See
-[Architecture](docs/architecture/README.md) and
+`data/system_prompt.txt` and known tables under `data/`, call an LLM, parse a `list[list[str]]` (Python that assigns
+`s_box`), and feed candidates into evaluation. Primary / mixed research-target helpers live in `src/primary_targets.py`
+and `src/mixed_targets.py`. See [Architecture](docs/architecture/README.md) and
 [S-box metrics mathematics](docs/explanation/s-box-metrics.md).
 
 ## Documentation
@@ -102,8 +99,7 @@ helpers live in `src/primary_targets.py` and `src/mixed_targets.py`. See
 * [S-box metrics mathematics](docs/explanation/s-box-metrics.md) -- XOR and product-group scores
 * [AGENTS.md](AGENTS.md) -- commands and constraints for coding agents
 * [Alternative approaches](docs/alternative-approaches.md) -- non-LLM / external tooling notes
-* [Roadmap](docs/roadmap.sh) -- planned work beyond this PoC
-* [ToDo](docs/ToDo.md) -- pointers to the above
+* [ToDo](docs/ToDo.md) -- planned work beyond this PoC
 
 ## License
 

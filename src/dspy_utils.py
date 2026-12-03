@@ -6,7 +6,7 @@ When evaluating, a float fitness is fine.
 
 ``dspy.Suggest`` can constrain intermediate generations in custom modules; this PoC keeps
 the module minimal (no unused retriever). TextGrad-style prompt optimization is a follow-on
-idea -- see ``docs/roadmap.sh`` and ``docs/alternative-approaches.md``.
+idea -- see ``docs/ToDo.md`` and ``docs/alternative-approaches.md``.
 """
 
 from __future__ import annotations
