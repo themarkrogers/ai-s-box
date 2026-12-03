@@ -1,19 +1,20 @@
 # AI S-Box
 
 Experimental tooling that asks an LLM to propose cryptographic S-boxes, then scores candidates with
-classical differential and linear metrics.
+classical XOR metrics on power-of-two domains and product-group modular / character-sum metrics on
+`(Z/aZ) x (Z/bZ) x (Z/cZ)` alphabets (including Cubigma-facing `n**3` cubes).
 
 You are in the right place if you want to:
 
-* score a candidate S-box table with difference-distribution and Walsh-Hadamard metrics
+* score a candidate S-box table with difference-distribution and linear / character-sum metrics
 * run a proof-of-concept LLM / DSPy path aimed at uncommon alphabet sizes (for example `3,3,125`)
-* understand that XOR DDT / WHT apply only to power-of-two domains today
+* sweep primary cube edges `n` in `5..11` or bonus mixed products such as `5x5x6`
 
 ## Example
 
 Pass a known S-box as a 2D table of hex strings into `evaluate_s_box`. For the Rijndael / AES S-box
-(`8`-bit in, `8`-bit out), evaluation reports domain consistency, differential uniformity via the
-maximum nonzero DDT entry, and a linear-correlation summary:
+(`8`-bit in, `8`-bit out), evaluation reports domain consistency and differential uniformity via
+the maximum nonzero DDT entry:
 
 ```text
 domain_size: 256
@@ -23,14 +24,28 @@ range_consistency: True
 max_ddt_entry: 4
 max_linear_correlation: 1.0
 is_bent: False
+max_modular_ddt_entry: None
 ```
 
 `max_ddt_entry: 4` matches the well-known differential uniformity of the AES S-box. The returned
 `max_linear_correlation` currently includes the trivial Walsh coefficient, so treat that field as a
 raw WHT peak rather than a published nonlinearity score.
 
-For research-target sizes that are not `2**k` (for example domain `125`), `max_ddt_entry` and
-`max_linear_correlation` are `None` -- the evaluator skips XOR metrics rather than inventing scores.
+For a research cube such as identity on domain `125` (`n = 5`), XOR metrics stay `None` and
+product-group scores populate instead:
+
+```text
+domain_size: 125
+domain_consistency: False
+max_ddt_entry: None
+cube_edge: 5
+product_group_factors: (5, 5, 5)
+max_modular_ddt_entry: 125
+max_character_sum_correlation: 1.0
+```
+
+Identity is a worst-case fixture (modular DDT peak equals the domain size). Stronger candidates
+drive those product-group peaks down. See [S-box metrics mathematics](docs/explanation/s-box-metrics.md).
 
 ## Run it
 
@@ -42,12 +57,13 @@ make lint
 make test
 ```
 
-`make test` runs pytest assertions for Rijndael / AES (`max_ddt_entry == 4`) and DES with explicit
-binary symbol encoding (`PYTHONPATH=.` is set by the Makefile / pytest config).
+`make test` runs pytest for Rijndael / AES (`max_ddt_entry == 4`), DES with explicit binary symbol
+encoding, product-group cubes / mixed factors, and related helpers (`PYTHONPATH=.` is set by the
+Makefile / pytest config).
 
 ### LLM PoC entry
 
-With Ollama available:
+With Ollama available (default single target `3,3,125`):
 
 ```bash
 PYTHONPATH=. uv run python src/agent-s-box.py --input-length 3 --output-length 3 --num-unique-symbols 125
@@ -59,8 +75,15 @@ Offline dry-run against a saved model response:
 PYTHONPATH=. uv run python src/agent-s-box.py --raw-response path/to/response.txt
 ```
 
-Notebook experiments: `make install-notebook`, then `notebooks/generate_s_box.ipynb` (driver over
-library code). DSPy helpers live in `src/dspy_utils.py`.
+Evaluation-only sweeps (identity tables by default; add `--generate` to call the LLM):
+
+```bash
+PYTHONPATH=. uv run python src/agent-s-box.py --primary-targets
+PYTHONPATH=. uv run python src/agent-s-box.py --bonus-mixed --mixed-factors 5x5x6
+```
+
+Notebook experiments: `make install-notebook`, then `notebooks/generate_s_box.ipynb`. DSPy helpers
+live in `src/dspy_utils.py`.
 
 LLM paths need a configured backend (Ollama and/or `OPEN_AI_API_KEY` in `.env`). Never commit `.env`.
 
@@ -68,12 +91,15 @@ LLM paths need a configured backend (Ollama and/or `OPEN_AI_API_KEY` in `.env`).
 
 Evaluation lives in `src/evaluate_s_box.py`. Generation scripts and notebooks build prompts from
 `data/system_prompt.txt` and known tables under `data/`, call an LLM, parse a `list[list[str]]`
-(Python that assigns `s_box`), and feed candidates into evaluation. See
-[Architecture](docs/architecture/README.md).
+(Python that assigns `s_box`), and feed candidates into evaluation. Primary / mixed research-target
+helpers live in `src/primary_targets.py` and `src/mixed_targets.py`. See
+[Architecture](docs/architecture/README.md) and
+[S-box metrics mathematics](docs/explanation/s-box-metrics.md).
 
 ## Documentation
 
 * [Architecture](docs/architecture/README.md) -- components, data flow, research targets
+* [S-box metrics mathematics](docs/explanation/s-box-metrics.md) -- XOR and product-group scores
 * [AGENTS.md](AGENTS.md) -- commands and constraints for coding agents
 * [Alternative approaches](docs/alternative-approaches.md) -- non-LLM / external tooling notes
 * [Roadmap](docs/roadmap.sh) -- planned work beyond this PoC

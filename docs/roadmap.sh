@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Roadmap beyond FEAT-01 PoC (LLM / DSPy + working gates + honest metric skips).
+# Roadmap beyond the LLM / DSPy PoC (XOR + product-group metrics, primary / mixed targets).
 # This file is documentation, not an installer. Lines are planned work items.
 
 set -euo pipefail
@@ -8,18 +8,19 @@ cat <<'EOF'
 AI S-Box -- planned work beyond the LLM / DSPy PoC
 =================================================
 
-1. Non-2**k metric model
-   - Design differential / linear (or other) scores for alphabets such as 5**3..11**3
-   - Keep evaluate_s_box as the scoring owner; do not invent XOR results for domain 125 today
+1. Acceptance thresholds for product-group sizes
+   - Choose cryptographic (not just optimizer) cutoffs for max_modular_ddt_entry /
+     max_character_sum_correlation across n in 5..11 and mixed products
+   - Keep evaluate_s_box as the scoring owner; do not invent XOR results for non-2**k domains
 
-2. Scale the 3D attempt
-   - Move from a single 3,3,125 PoC toward the full n in 5..11 and mixed products
-     (5x5x6, 5x5x8, 5x6x6, ...) listed in docs/architecture/README.md
+2. Broader experiment coverage
+   - Richer multi-target generation / tracking beyond identity sweeps and single LLM calls
+   - Optional rectangular-cuboid consumer support if Cubigma (or others) adopt mixed tables
 
 3. Optional external baselines (see docs/alternative-approaches.md)
    - Sage SBox adapter for power-of-two cross-checks
    - sboxanalyzer comparison harness
-   - dynSboxGA / evolutionary search once a non-2**k fitness exists
+   - dynSboxGA / evolutionary search using product-group fitness keys
    - Explore adapting Rijndael-style inversion+affine constructions to project alphabets
 
 4. Optimizer follow-ons

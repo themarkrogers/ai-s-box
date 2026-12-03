@@ -49,6 +49,10 @@ Scoring should not depend on DSPy, Ollama, or notebooks.
 
 ## Domain concepts
 
+Formulas and worked comparisons live in
+[S-box metrics mathematics](../explanation/s-box-metrics.md). Ownership stays in
+`src/evaluate_s_box.py`.
+
 * **S-box table** -- `list[list[str]]` of output symbols. Hex and binary strings are preferred;
   other tokens get an ad hoc integer mapping inside the evaluator. Use `symbol_encoding="binary"`
   for DES-style width-padded binary tokens.
@@ -75,7 +79,7 @@ Scoring should not depend on DSPy, Ollama, or notebooks.
   * `max_character_sum_correlation` -- max `|W(α, β)| / domain_size` over nontrivial additive
     characters of the product group (trivial `(0, 0)` excluded)
   Otherwise those product-group fields are `None`. Unequal domains cannot infer factors from size
-  alone (e.g. `150` does not imply `5x5x6`); callers must pass `product_group_factors`. For
+  alone (e.g., `150` does not imply `5x5x6`); callers must pass `product_group_factors`. For
   Cubigma ranking, prefer these keys even when `n = 8` also populates XOR metrics (`512 = 2**9`).
   Cubigma's runtime cipher today is equal-edge only (`LENGTH_OF_CUBE`); mixed tables are research
   outputs unless a consumer later adds rectangular-cuboid support.
@@ -93,9 +97,9 @@ Primary `n**3` alphabets use the prompt / CLI parameter triple
 `(Z/nZ)**3` product-group metrics above. XOR DDT / WHT remain `None` when the domain is not
 `2**k`; the evaluator does not invent bit-oriented scores for sizes such as `125`. Multi-`n`
 coverage and per-target reporting live in `src/primary_targets.py` and the
-`--primary-targets` CLI path ([FEAT-03](../FEAT-03_primary-n-cubed-targets.md)).
+`--primary-targets` CLI path.
 
-Bonus mixed products (e.g. `5x5x6`) keep `input_length=3`, `output_length=3`, set
+Bonus mixed products (e.g., `5x5x6`) keep `input_length=3`, `output_length=3`, set
 `num_unique_symbols=a*b*c`, and pass explicit `product_group_factors=(a, b, c)` into
 `evaluate_s_box`. Preferred table layout is `a` rows of `b*c` columns (row-major flatten equals
 the domain size); the embedding formula above is authoritative for flat index <-> coordinates.
@@ -107,6 +111,7 @@ remain in [roadmap.sh](../roadmap.sh). Non-LLM generators and external analyzers
 
 * Reference tables and prompt template: `data/`
 * Metric definitions: `src/evaluate_s_box.py`
+* Metric mathematics (explanation): [s-box-metrics.md](../explanation/s-box-metrics.md)
 * Dependencies: `pyproject.toml` / `uv.lock`
 
 ## External references

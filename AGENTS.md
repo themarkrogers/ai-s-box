@@ -1,19 +1,23 @@
 # AGENTS.md
 
 AI S-Box is a small research codebase for LLM-assisted generation of cryptographic S-boxes, with a
-working evaluator for classical differential and linear metrics.
+working evaluator for classical XOR metrics on `2**k` domains and product-group modular /
+character-sum metrics on `(Z/aZ) x (Z/bZ) x (Z/cZ)`.
 
 ## Layout
 
 | Path | Role |
 | --- | --- |
-| `src/evaluate_s_box.py` | Authoritative S-box scoring (DDT, WHT, bent check) |
+| `src/evaluate_s_box.py` | Authoritative S-box scoring (XOR DDT / WHT, modular DDT, character sums) |
 | `src/utils.py` | Prompts, TSV loading, Ollama helper, LLM output parse |
 | `src/dspy_utils.py` | DSPy signature/module, metric adapter, BootstrapFewShot |
-| `src/agent-s-box.py` | CLI PoC entry: parameters in, candidate + metrics out |
+| `src/primary_targets.py` | Primary `n**3` params (`n` in `5..11`) and evaluation-only reports |
+| `src/mixed_targets.py` | Bonus mixed `(a,b,c)` params and evaluation-only reports |
+| `src/agent-s-box.py` | CLI PoC: single target, `--primary-targets`, or `--bonus-mixed` |
 | `notebooks/generate_s_box.ipynb` | Experiment driver over library code |
 | `data/` | Known S-box TSV examples and `system_prompt.txt` |
-| `tests/test_evaluate_s_box.py` | Assertion-based Rijndael / DES / skip-behavior tests |
+| `tests/` | Rijndael / DES / product-group / primary / mixed / DSPy metric tests |
+| `docs/explanation/s-box-metrics.md` | Human-oriented math for evaluator scores |
 | `docs/alternative-approaches.md` | Non-LLM generators and external analyzers |
 | `docs/roadmap.sh` | Planned work beyond the LLM / DSPy PoC |
 
@@ -30,18 +34,23 @@ This project sets `tool.uv.package = false`. Imports use the `src.*` package pat
 | Format | `make format` |
 | Run evaluation tests | `make test` |
 | LLM PoC CLI | `PYTHONPATH=. uv run python src/agent-s-box.py` |
+| Primary cube sweep | `PYTHONPATH=. uv run python src/agent-s-box.py --primary-targets` |
+| Bonus mixed product | `PYTHONPATH=. uv run python src/agent-s-box.py --bonus-mixed` |
 
 `make install` runs `uv sync --group dev`. Prefer `uv run ...` or the `.venv` created by that sync.
 Runtime deps are the evaluator + LLM / DSPy stack. Jupyter / pandas live in the optional `notebook`
-group. There is no mypy gate.
+group. There is no mypy gate. There is no `make diagrams` target (architecture uses inline Mermaid).
 
 ## Architecture rules
 
 Domain ownership and data flow are described in `docs/architecture/README.md`; read it before
-wiring new generation code to scoring.
+wiring new generation code to scoring. Metric mathematics are explained in
+`docs/explanation/s-box-metrics.md`; formulas and result keys still belong in `evaluate_s_box`.
 
 * Keep cryptographic scoring in `src/evaluate_s_box.py`. Callers should consume its result dict
-  rather than reimplementing DDT / WHT.
+  rather than reimplementing DDT / WHT / modular DDT / character sums.
+* Keep research-target parameter mapping and multi-target report shape in `primary_targets` /
+  `mixed_targets`. Do not move scoring formulas into those helpers.
 * Keep LLM prompt text and known-example loading in `data/` plus `src/utils.py` (or DSPy modules
   that deliberately replace that path). Do not hard-code large S-box tables inside random scripts
   when `data/` already holds the examples.
@@ -53,7 +62,8 @@ wiring new generation code to scoring.
 * Locked dependencies: `uv.lock` (edit `pyproject.toml`, then sync)
 * Known reference S-boxes and the LLM system prompt template: `data/`
 * Evaluation metric keys and semantics: return value of `evaluate_s_box()`
-* Research target dimensions: `docs/architecture/README.md`
+* Research target dimensions and component ownership: `docs/architecture/README.md`
+* Human-oriented metric math: `docs/explanation/s-box-metrics.md`
 
 ## Invariants and pitfalls
 
@@ -62,10 +72,15 @@ wiring new generation code to scoring.
   binary, then an arbitrary string-to-int map. Pass `symbol_encoding="binary"` for DES-style
   tokens like `"0010"` so they are not misread as hex `16`.
 * XOR DDT and WHT run only when `domain_size == 2**num_input_length` (and WHT also needs range
-  consistency). Research targets such as `5**3 == 125` skip those metrics (`None`) rather than
-  inventing a non-XOR model.
-* Reference TSVs are `data/rijndael-forward.tsv` and `data/rijndael-reverse.tsv` (resolved from
-  repo root via `src/utils.py`).
+  consistency). Those XOR keys stay `None` when the bit path does not apply; never overload them
+  with product-group meaning.
+* Product-group metrics use `(Z/aZ) x (Z/bZ) x (Z/cZ)` with embedding
+  `integer_index_base_n_le`. Equal-edge cubes may be inferred from `domain_size == n**3`; unequal
+  mixed products require explicit `product_group_factors`. Activation also needs
+  `num_unique_symbols == domain_size` and outputs in range.
+* For Cubigma-facing ranking, prefer `max_modular_ddt_entry` /
+  `max_character_sum_correlation` even when `n = 8` also fills XOR keys (`512 = 2**9`).
+* Reference TSVs are under `data/` (resolved from repo root via `src/utils.py`).
 * LLM output contract: Python that assigns `s_box: list[list[str]]` (see `data/system_prompt.txt`).
 * Secrets live in `.env` (`OPEN_AI_API_KEY`). Never commit `.env`.
 
@@ -74,7 +89,7 @@ wiring new generation code to scoring.
 When existing code looks incomplete, inconsistent, or odd:
 
 1. inspect callers, notebooks, and `docs/roadmap.sh` / `docs/alternative-approaches.md`
-2. check `docs/architecture/README.md`
+2. check `docs/architecture/README.md` and `docs/explanation/s-box-metrics.md`
 3. inspect relevant git history
 4. look for path mismatches or metric limitations noted above
 
