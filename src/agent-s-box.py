@@ -63,10 +63,19 @@ def main(argv: list[str] | None = None) -> int:
     print("candidate_cols:", len(candidate[0]) if candidate else 0)
     print("metrics:")
     print(json.dumps(metrics, indent=2))
-    if metrics["max_ddt_entry"] is None:
+    if metrics["max_modular_ddt_entry"] is not None:
         print(
-            "note: XOR DDT / WHT skipped (domain is not 2**input_length); "
-            "this is expected for research-target sizes such as 125.",
+            "note: product-group strength metrics present "
+            f"(cube_edge={metrics['cube_edge']}, "
+            f"max_modular_ddt_entry={metrics['max_modular_ddt_entry']}, "
+            f"max_character_sum_correlation={metrics['max_character_sum_correlation']}); "
+            "XOR DDT / WHT remain None when the domain is not 2**input_length.",
+            file=sys.stderr,
+        )
+    elif metrics["max_ddt_entry"] is None:
+        print(
+            "note: XOR DDT / WHT skipped (domain is not 2**input_length) and "
+            "product-group metrics were not populated for this table.",
             file=sys.stderr,
         )
     return 0

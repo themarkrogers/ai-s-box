@@ -51,14 +51,41 @@ def _parse_question_params(question: str) -> tuple[int, int, int]:
     raise ValueError(f"Expected question like '3,3,125' with three integers; got {question!r}")
 
 
+def _product_group_fitness(
+    metrics: dict[str, Any],
+    *,
+    flat_size: int,
+    n_sym: int,
+) -> tuple[float, bool]:
+    """PoC fitness from product-group keys (lower modular DDT / character-sum is better).
+
+    Mirrors the XOR float shape ``1/(1+ddt)`` plus a correlation term. Bootstrap pass uses
+    domain-scaled bounds so absolute DDT peaks remain meaningful across cube sizes. These
+    thresholds are for DSPy optimization only -- not cryptographic acceptance criteria.
+    """
+    structure_ok = flat_size == n_sym
+    modular = float(metrics["max_modular_ddt_entry"])
+    corr = float(metrics["max_character_sum_correlation"])
+    score = 1.0 / (1.0 + modular)
+    score += 0.5 * (1.0 - corr)
+    if structure_ok:
+        score += 0.25
+    # Loose analog of XOR ``max_ddt_entry <= 16`` on domain 256 (~domain/16), floored at 4.
+    modular_pass = modular <= max(4, flat_size // 16)
+    corr_pass = corr <= 0.5
+    passed = bool(structure_ok and modular_pass and corr_pass)
+    return score, passed
+
+
 def s_box_dspy_metric(example: Any, pred: Any, trace: Any = None) -> bool | float:
     """Adapter from ``evaluate_s_box`` results to a BootstrapFewShot-compatible metric.
 
     Fitness policy:
     * Parse failure -> fail / 0.0
     * When XOR DDT is available: prefer domain consistency and lower ``max_ddt_entry``
-    * When DDT / WHT are ``None`` (non-``2**k``): structural score only -- flattened size
-      must match ``num_unique_symbols`` (do not invent XOR scores)
+    * When product-group keys are present (cube alphabets): use modular DDT / character-sum
+      fitness (structure may still gate); do not invent XOR scores
+    * Otherwise: structural score only -- flattened size must match ``num_unique_symbols``
     """
     answer = getattr(pred, "answer", pred)
     try:
@@ -95,8 +122,10 @@ def s_box_dspy_metric(example: Any, pred: Any, trace: Any = None) -> bool | floa
         if metrics["range_consistency"]:
             score += 0.25
         passed = bool(metrics["domain_consistency"] and metrics["max_ddt_entry"] <= 16)
+    elif metrics["max_modular_ddt_entry"] is not None:
+        score, passed = _product_group_fitness(metrics, flat_size=flat_size, n_sym=n_sym)
     else:
-        # Honest non-2**k handling: structural match only.
+        # Neither XOR nor product-group strength path: structural match only.
         score = 1.0 if flat_size == n_sym else 0.0
         passed = flat_size == n_sym
 

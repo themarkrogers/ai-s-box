@@ -46,11 +46,35 @@ def create_system_prompt(
     return raw_system_prompt.format(example_sbox_1=known_s_box_1, example_sbox_2=known_s_box_2)
 
 
+def _is_perfect_cube(value: int) -> bool:
+    if value < 8:
+        return False
+    edge = round(value ** (1.0 / 3.0))
+    return edge >= 2 and edge**3 == value
+
+
+def _is_power_of_two(value: int) -> bool:
+    return value > 0 and (value & (value - 1)) == 0
+
+
 def create_user_prompt(input_length: int, output_length: int, num_unique_symbols: int) -> str:
+    # Cube guidance only when XOR does not also apply (e.g. 125). Dual-path sizes such as
+    # 512 stay on power-of-two wording to match the XOR-first fitness branch.
+    if _is_perfect_cube(num_unique_symbols) and not _is_power_of_two(num_unique_symbols):
+        metric_guidance = (
+            "Prefer low modular differential peaks and low character-sum correlation "
+            "for this cube alphabet; do not target XOR DDT / Walsh-Hadamard."
+        )
+    else:
+        metric_guidance = (
+            "Prefer strong XOR differential uniformity and low linear correlation when the alphabet is a power of two."
+        )
     return f"""Can you create a cryptographic s-box that fit these parameters?
 * number_of_characters_in_input: {input_length}
 * number_of_characters_in_output: {output_length}
 * number_of_possible_symbols: {num_unique_symbols}
+
+{metric_guidance}
 
 Return only Python 3 code that builds a variable named `s_box` as a list[list[str]]
 with exactly {num_unique_symbols} entries when flattened row-major."""
