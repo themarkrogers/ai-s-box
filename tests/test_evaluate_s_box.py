@@ -70,6 +70,7 @@ def test_evaluate_s_box_with_rijndael_forward():
     assert metrics["is_bent"] is False
     # 256 is not a perfect cube, so product-group metrics stay inactive.
     assert metrics["cube_edge"] is None
+    assert metrics["product_group_factors"] is None
     assert metrics["product_group_embedding"] is None
     assert metrics["max_modular_ddt_entry"] is None
     assert metrics["max_character_sum_correlation"] is None
@@ -111,6 +112,7 @@ def test_non_power_of_two_domain_skips_xor_metrics():
     assert metrics["max_ddt_entry"] is None
     assert metrics["max_linear_correlation"] is None
     assert metrics["cube_edge"] is None
+    assert metrics["product_group_factors"] is None
     assert metrics["max_modular_ddt_entry"] is None
     assert metrics["max_character_sum_correlation"] is None
 
@@ -143,6 +145,7 @@ def test_product_group_identity_cube_n2():
     assert metrics["domain_consistency"] is True
     assert metrics["max_ddt_entry"] is not None  # also 2**3, XOR path applies
     assert metrics["cube_edge"] == 2
+    assert metrics["product_group_factors"] == (2, 2, 2)
     assert metrics["product_group_embedding"] == PRODUCT_GROUP_EMBEDDING
     assert metrics["max_modular_ddt_entry"] == 8
     assert metrics["max_character_sum_correlation"] == pytest.approx(1.0)
@@ -164,6 +167,7 @@ def test_product_group_research_size_n5_identity():
     assert metrics["max_ddt_entry"] is None
     assert metrics["max_linear_correlation"] is None
     assert metrics["cube_edge"] == 5
+    assert metrics["product_group_factors"] == (5, 5, 5)
     assert metrics["product_group_embedding"] == PRODUCT_GROUP_EMBEDDING
     assert metrics["max_modular_ddt_entry"] == 125
     assert metrics["max_character_sum_correlation"] == pytest.approx(1.0)
@@ -184,6 +188,67 @@ def test_product_group_non_identity_permutation_n3():
     assert metrics["domain_consistency"] is False
     assert metrics["max_ddt_entry"] is None
     assert metrics["cube_edge"] == 3
+    assert metrics["product_group_factors"] == (3, 3, 3)
     assert metrics["product_group_embedding"] == PRODUCT_GROUP_EMBEDDING
     assert metrics["max_modular_ddt_entry"] == 5
     assert metrics["max_character_sum_correlation"] == pytest.approx(0.5091750772173156)
+
+
+def test_mixed_product_without_factors_skips_product_group():
+    """Domain 150 is not a cube and not 2**k; without explicit factors, skip product-group."""
+    identity = _hex_table_from_values(list(range(150)), columns=30)
+    metrics = evaluate_s_box(
+        s_box=identity,
+        num_input_length=3,
+        num_output_length=3,
+        num_unique_symbols=150,
+        symbol_encoding="hex",
+    )
+
+    assert metrics["domain_size"] == 150
+    assert metrics["max_ddt_entry"] is None
+    assert metrics["max_linear_correlation"] is None
+    assert metrics["cube_edge"] is None
+    assert metrics["product_group_factors"] is None
+    assert metrics["max_modular_ddt_entry"] is None
+    assert metrics["max_character_sum_correlation"] is None
+
+
+def test_mixed_product_5x5x6_identity_with_explicit_factors():
+    """Bonus 5x5x6 identity: product-group metrics populated; XOR stays None; cube_edge None."""
+    identity = _hex_table_from_values(list(range(150)), columns=30)
+    metrics = evaluate_s_box(
+        s_box=identity,
+        num_input_length=3,
+        num_output_length=3,
+        num_unique_symbols=150,
+        symbol_encoding="hex",
+        product_group_factors=(5, 5, 6),
+    )
+
+    assert metrics["domain_size"] == 150
+    assert metrics["domain_consistency"] is False
+    assert metrics["max_ddt_entry"] is None
+    assert metrics["max_linear_correlation"] is None
+    assert metrics["cube_edge"] is None
+    assert metrics["product_group_factors"] == (5, 5, 6)
+    assert metrics["product_group_embedding"] == PRODUCT_GROUP_EMBEDDING
+    assert metrics["max_modular_ddt_entry"] == 150
+    assert metrics["max_character_sum_correlation"] == pytest.approx(1.0)
+
+
+def test_explicit_equal_factors_still_set_cube_edge():
+    """Passing (n,n,n) explicitly keeps cube_edge = n for equal-edge compatibility."""
+    identity = _hex_table_from_values(list(range(27)), columns=9)
+    metrics = evaluate_s_box(
+        s_box=identity,
+        num_input_length=3,
+        num_output_length=3,
+        num_unique_symbols=27,
+        symbol_encoding="hex",
+        product_group_factors=(3, 3, 3),
+    )
+
+    assert metrics["cube_edge"] == 3
+    assert metrics["product_group_factors"] == (3, 3, 3)
+    assert metrics["max_modular_ddt_entry"] == 27

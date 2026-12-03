@@ -67,6 +67,27 @@ def test_metric_cube_uses_product_group_fitness():
     assert s_box_dspy_metric(identity_example, shuffled_pred, trace=()) is True
 
 
+def test_metric_mixed_product_uses_product_group_fitness_with_factors():
+    identity = _hex_table_from_values(list(range(150)), cols=30)
+    identity_metrics = evaluate_s_box(
+        identity,
+        3,
+        3,
+        150,
+        product_group_factors=(5, 5, 6),
+    )
+    assert identity_metrics["max_ddt_entry"] is None
+    assert identity_metrics["max_modular_ddt_entry"] == 150
+
+    pred = SimpleNamespace(answer=f"s_box = {identity!r}")
+    example = SimpleNamespace(question="3,3,150", product_group_factors=(5, 5, 6))
+    score = s_box_dspy_metric(example, pred, trace=None)
+    assert isinstance(score, float)
+    assert score != 1.0
+    assert score < 0.5
+    assert s_box_dspy_metric(example, pred, trace=()) is False
+
+
 def test_metric_fails_unparseable():
     pred = SimpleNamespace(answer="not python and not a table")
     example = SimpleNamespace(question="3,3,125")

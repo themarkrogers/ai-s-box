@@ -57,22 +57,38 @@ def _is_power_of_two(value: int) -> bool:
     return value > 0 and (value & (value - 1)) == 0
 
 
-def create_user_prompt(input_length: int, output_length: int, num_unique_symbols: int) -> str:
-    # Cube guidance only when XOR does not also apply (e.g. 125). Dual-path sizes such as
+def create_user_prompt(
+    input_length: int,
+    output_length: int,
+    num_unique_symbols: int,
+    *,
+    product_group_factors: tuple[int, int, int] | None = None,
+) -> str:
+    # Product-group guidance when XOR does not also apply. Dual-path sizes such as
     # 512 stay on power-of-two wording to match the XOR-first fitness branch.
-    if _is_perfect_cube(num_unique_symbols) and not _is_power_of_two(num_unique_symbols):
+    if product_group_factors is not None:
+        a, b, c = product_group_factors
+        metric_guidance = (
+            "Prefer low modular differential peaks and low character-sum correlation "
+            f"for this product alphabet with factors {a}x{b}x{c}; "
+            "do not target XOR DDT / Walsh-Hadamard."
+        )
+        factor_line = f"\n* product_group_factors: {a},{b},{c}"
+    elif _is_perfect_cube(num_unique_symbols) and not _is_power_of_two(num_unique_symbols):
         metric_guidance = (
             "Prefer low modular differential peaks and low character-sum correlation "
             "for this cube alphabet; do not target XOR DDT / Walsh-Hadamard."
         )
+        factor_line = ""
     else:
         metric_guidance = (
             "Prefer strong XOR differential uniformity and low linear correlation when the alphabet is a power of two."
         )
+        factor_line = ""
     return f"""Can you create a cryptographic s-box that fit these parameters?
 * number_of_characters_in_input: {input_length}
 * number_of_characters_in_output: {output_length}
-* number_of_possible_symbols: {num_unique_symbols}
+* number_of_possible_symbols: {num_unique_symbols}{factor_line}
 
 {metric_guidance}
 
@@ -192,6 +208,7 @@ def get_s_box_for(
     model_id: Any = "mistral",
     *,
     parse: bool = True,
+    product_group_factors: tuple[int, int, int] | None = None,
 ) -> list[list[str]] | str:
     """Request an S-box from the LLM.
 
@@ -199,7 +216,12 @@ def get_s_box_for(
     When ``parse`` is False, return the raw model text.
     """
     system_prompt = create_system_prompt()
-    user_query = create_user_prompt(input_length, output_length, num_unique_symbols)
+    user_query = create_user_prompt(
+        input_length,
+        output_length,
+        num_unique_symbols,
+        product_group_factors=product_group_factors,
+    )
     output = get_llm_response_for_prompt(system_prompt=system_prompt, user_prompt=user_query, model=model_id)
     if not parse:
         return output

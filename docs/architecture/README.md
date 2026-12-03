@@ -32,17 +32,18 @@ flowchart LR
 
 | Component | Responsibility |
 | --- | --- |
-| `src/evaluate_s_box.py` | Flatten a 2D symbol table; score XOR DDT / WHT on `2**k` domains and `(Z/nZ)**3` modular / character-sum metrics on cube domains; return a metrics dict |
+| `src/evaluate_s_box.py` | Flatten a 2D symbol table; score XOR DDT / WHT on `2**k` domains and product-group modular / character-sum metrics on `(Z/aZ) x (Z/bZ) x (Z/cZ)` (equal-edge cubes or explicit mixed factors); return a metrics dict |
 | `src/utils.py` + `data/` | Build prompts from the system template and known S-boxes; parse LLM Python/`s_box` output; call Ollama |
 | `src/dspy_utils.py` + `notebooks/generate_s_box.ipynb` | DSPy module / BootstrapFewShot with a metric adapter over `evaluate_s_box` |
 | `src/primary_targets.py` | Primary `n**3` parameter mapping (`3,3,n**3` for `n` in `5..11`) and evaluation-only multi-target report helpers |
-| `src/agent-s-box.py` | CLI PoC entry (default `3,3,125`, or `--primary-targets` sweep): candidate + metrics, or a clear parse/LM error |
+| `src/mixed_targets.py` | Bonus mixed product mapping (`3,3,a*b*c` plus explicit `(a,b,c)`) and evaluation-only helpers |
+| `src/agent-s-box.py` | CLI PoC entry (default `3,3,125`, `--primary-targets`, or `--bonus-mixed`): candidate + metrics, or a clear parse/LM error |
 
 Dependency direction in practice:
 
 `entry scripts / notebooks -> utils or dspy_utils -> LLM`, and independently
-`entry scripts / notebooks / tests -> primary_targets -> evaluate_s_box` (or directly to
-`evaluate_s_box`).
+`entry scripts / notebooks / tests -> primary_targets or mixed_targets -> evaluate_s_box` (or
+directly to `evaluate_s_box`).
 
 Scoring should not depend on DSPy, Ollama, or notebooks.
 
@@ -54,24 +55,30 @@ Scoring should not depend on DSPy, Ollama, or notebooks.
 * **Parameters** -- `input_length`, `output_length`, `num_unique_symbols` describe the intended
   alphabet in prompts. The evaluator's XOR DDT/WHT path treats `num_input_length` /
   `num_output_length` as bit widths when checking `2**n` domains. Product-group scoring infers
-  cube edge `n` from `domain_size == n**3` (not from `num_input_length`) and requires
+  equal-edge cube `n` from `domain_size == n**3` (not from `num_input_length`), or uses explicit
+  `product_group_factors=(a, b, c)` for mixed alphabets, and requires
   `num_unique_symbols == domain_size`.
 * **Metrics (XOR / bit-oriented)** -- `domain_consistency`, `range_consistency`, `max_ddt_entry`,
   `max_linear_correlation`, `is_bent`. See the function docstring in `evaluate_s_box.py`.
   `max_ddt_entry` / `max_linear_correlation` are `None` when XOR metrics do not apply; those keys
   are never overloaded with product-group meaning.
-* **Metrics (product-group / Cubigma-facing)** -- when `domain_size` is a perfect cube `n**3`
-  (`n >= 2`), `num_unique_symbols == domain_size`, and every parsed output lies in
-  `0 .. n**3 - 1`:
-  * `cube_edge` -- the integer `n`
-  * `product_group_embedding` -- currently `integer_index_base_n_le`: flat index `v` maps to
-    `(v % n, (v // n) % n, v // n**2)` in `(Z/nZ)**3` (parsed cell integers use the same map)
+* **Metrics (product-group / Cubigma-facing)** -- when `domain_size == a*b*c`,
+  `num_unique_symbols == domain_size`, every parsed output lies in `0 .. domain_size - 1`, and
+  factors are known (inferred equal-edge `n` or explicit `(a, b, c)`):
+  * `product_group_factors` -- `(a, b, c)` used for scoring (`None` when inactive)
+  * `cube_edge` -- `n` when `a = b = c = n`; otherwise `None` for unequal mixed products
+  * `product_group_embedding` -- `integer_index_base_n_le`: flat index `v` maps to
+    `(v % a, (v // a) % b, v // (a * b))` in `(Z/aZ) x (Z/bZ) x (Z/cZ)` (equal-edge cubes use
+    `a = b = c = n`; parsed cell integers use the same map)
   * `max_modular_ddt_entry` -- max DDT count for nonzero input differences under componentwise
-    mod-`n` addition/subtraction
-  * `max_character_sum_correlation` -- max `|W(α, β)| / n**3` over nontrivial additive characters
-    of `(Z/nZ)**3` (trivial `(0, 0)` excluded)
-  Otherwise those product-group fields are `None`. For Cubigma ranking, prefer these keys even when
-  `n = 8` also populates XOR metrics (`512 = 2**9`).
+    modular addition/subtraction on the three factors
+  * `max_character_sum_correlation` -- max `|W(α, β)| / domain_size` over nontrivial additive
+    characters of the product group (trivial `(0, 0)` excluded)
+  Otherwise those product-group fields are `None`. Unequal domains cannot infer factors from size
+  alone (e.g. `150` does not imply `5x5x6`); callers must pass `product_group_factors`. For
+  Cubigma ranking, prefer these keys even when `n = 8` also populates XOR metrics (`512 = 2**9`).
+  Cubigma's runtime cipher today is equal-edge only (`LENGTH_OF_CUBE`); mixed tables are research
+  outputs unless a consumer later adds rectangular-cuboid support.
 
 ## Research targets
 
@@ -86,9 +93,14 @@ Primary `n**3` alphabets use the prompt / CLI parameter triple
 `(Z/nZ)**3` product-group metrics above. XOR DDT / WHT remain `None` when the domain is not
 `2**k`; the evaluator does not invent bit-oriented scores for sizes such as `125`. Multi-`n`
 coverage and per-target reporting live in `src/primary_targets.py` and the
-`--primary-targets` CLI path ([FEAT-03](../FEAT-03_primary-n-cubed-targets.md)); mixed products
-are [FEAT-04](../FEAT-04_mixed-alphabet-s-boxes.md). Broader backlog notes remain in
-[roadmap.sh](../roadmap.sh). Non-LLM generators and external analyzers are summarized in
+`--primary-targets` CLI path ([FEAT-03](../FEAT-03_primary-n-cubed-targets.md)).
+
+Bonus mixed products (e.g. `5x5x6`) keep `input_length=3`, `output_length=3`, set
+`num_unique_symbols=a*b*c`, and pass explicit `product_group_factors=(a, b, c)` into
+`evaluate_s_box`. Preferred table layout is `a` rows of `b*c` columns (row-major flatten equals
+the domain size); the embedding formula above is authoritative for flat index <-> coordinates.
+Helpers and the `--bonus-mixed` CLI path live in `src/mixed_targets.py`. Broader backlog notes
+remain in [roadmap.sh](../roadmap.sh). Non-LLM generators and external analyzers are summarized in
 [alternative-approaches.md](../alternative-approaches.md).
 
 ## Sources of truth

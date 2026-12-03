@@ -1,8 +1,8 @@
 """LLM PoC entry: request a 3 x 3-style S-box, parse it, and score it.
 
 Single-target mode (default) generates or parses one candidate. ``--primary-targets``
-runs an evaluation sweep across ``n**3`` for each ``n`` in ``5..11`` and prints a
-per-``n`` metric report (identity tables by default; optional LLM generation per edge).
+runs an evaluation sweep across ``n**3`` for each ``n`` in ``5..11``.
+``--bonus-mixed`` scores a bonus mixed product (default ``5x5x6``) with explicit factors.
 """
 
 from __future__ import annotations
@@ -13,6 +13,13 @@ import sys
 from pathlib import Path
 
 from src.evaluate_s_box import evaluate_s_box
+from src.mixed_targets import (
+    DEFAULT_BONUS_FACTORS,
+    evaluate_mixed_targets,
+    format_factors,
+    parse_factors_arg,
+    prompt_params_for_factors,
+)
 from src.primary_targets import (
     PRIMARY_CUBE_EDGES,
     evaluate_primary_targets,
@@ -25,7 +32,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
             "Generate a candidate S-box via Ollama and evaluate it with evaluate_s_box, "
-            "or sweep primary n**3 research targets."
+            "sweep primary n**3 research targets, or score a bonus mixed product alphabet."
         )
     )
     parser.add_argument("--input-length", type=int, default=3, help="Prompt input-length parameter")
@@ -52,18 +59,34 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--bonus-mixed",
+        action="store_true",
+        help=(
+            "Evaluate a bonus mixed product alphabet with explicit (a,b,c) factors "
+            "(default 5x5x6). Default table is the identity permutation; use "
+            "--generate to request an LLM candidate instead."
+        ),
+    )
+    parser.add_argument(
+        "--mixed-factors",
+        default=None,
+        help="With --bonus-mixed, factors as '5,5,6' or '5x5x6' (default 5x5x6)",
+    )
+    parser.add_argument(
         "--generate",
         action="store_true",
-        help="With --primary-targets, call the LLM for each n instead of identity tables",
+        help="With --primary-targets or --bonus-mixed, call the LLM instead of identity tables",
     )
     return parser
 
 
 def _print_metric_notes(metrics: dict) -> None:
     if metrics["max_modular_ddt_entry"] is not None:
+        factors = metrics.get("product_group_factors")
+        factors_note = f", product_group_factors={factors}" if factors is not None else ""
         print(
             "note: product-group strength metrics present "
-            f"(cube_edge={metrics['cube_edge']}, "
+            f"(cube_edge={metrics['cube_edge']}{factors_note}, "
             f"max_modular_ddt_entry={metrics['max_modular_ddt_entry']}, "
             f"max_character_sum_correlation={metrics['max_character_sum_correlation']}); "
             "XOR DDT / WHT remain None when the domain is not 2**input_length.",
@@ -130,7 +153,7 @@ def _run_primary_targets(args: argparse.Namespace) -> int:
     if args.raw_response is not None:
         print(
             "error: --raw-response applies to single-target mode only; "
-            "omit it when using --primary-targets",
+            "omit it when using --primary-targets or --bonus-mixed",
             file=sys.stderr,
         )
         return 2
@@ -157,12 +180,76 @@ def _run_primary_targets(args: argparse.Namespace) -> int:
     return 0
 
 
+def _llm_mixed_table_factory(model_id: str):
+    def factory(factors: tuple[int, int, int]) -> list[list[str]]:
+        input_length, output_length, num_unique_symbols = prompt_params_for_factors(factors)
+        candidate = get_s_box_for(
+            input_length,
+            output_length,
+            num_unique_symbols,
+            model_id=model_id,
+            parse=True,
+            product_group_factors=factors,
+        )
+        assert isinstance(candidate, list)
+        return candidate
+
+    return factory
+
+
+def _run_bonus_mixed(args: argparse.Namespace) -> int:
+    if args.raw_response is not None:
+        print(
+            "error: --raw-response applies to single-target mode only; "
+            "omit it when using --primary-targets or --bonus-mixed",
+            file=sys.stderr,
+        )
+        return 2
+
+    try:
+        factors = parse_factors_arg(args.mixed_factors) if args.mixed_factors else DEFAULT_BONUS_FACTORS
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+    table_factory = _llm_mixed_table_factory(args.model) if args.generate else None
+    try:
+        report = evaluate_mixed_targets(
+            factor_list=(factors,),
+            table_factory=table_factory,
+        )
+    except Exception as exc:  # noqa: BLE001 -- surface LM/parse failures clearly
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+    print("bonus_mixed_report:")
+    print(json.dumps(report, indent=2))
+    row = report[0]
+    print(
+        f"note: scored mixed product {format_factors(factors)} "
+        f"(domain={row['num_unique_symbols']}); "
+        f"product-group metrics "
+        f"{'populated' if row['max_modular_ddt_entry'] is not None else 'missing'}; "
+        f"cube_edge={row['cube_edge']}.",
+        file=sys.stderr,
+    )
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.primary_targets and args.bonus_mixed:
+        print("error: use only one of --primary-targets or --bonus-mixed", file=sys.stderr)
+        return 2
+    if args.mixed_factors and not args.bonus_mixed:
+        print("error: --mixed-factors requires --bonus-mixed", file=sys.stderr)
+        return 2
     if args.primary_targets:
         return _run_primary_targets(args)
+    if args.bonus_mixed:
+        return _run_bonus_mixed(args)
     if args.generate:
-        print("error: --generate requires --primary-targets", file=sys.stderr)
+        print("error: --generate requires --primary-targets or --bonus-mixed", file=sys.stderr)
         return 2
     return _run_single_target(args)
 

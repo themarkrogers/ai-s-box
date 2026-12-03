@@ -106,11 +106,17 @@ def s_box_dspy_metric(example: Any, pred: Any, trace: Any = None) -> bool | floa
         n_out = int(getattr(example, "output_length", 8))
         n_sym = int(getattr(example, "num_unique_symbols", len(table) * len(table[0])))
 
+    raw_factors = getattr(example, "product_group_factors", None)
+    factors = None
+    if raw_factors is not None:
+        factors = (int(raw_factors[0]), int(raw_factors[1]), int(raw_factors[2]))
+
     metrics = evaluate_s_box(
         s_box=table,
         num_input_length=n_in,
         num_output_length=n_out,
         num_unique_symbols=n_sym,
+        product_group_factors=factors,
     )
 
     flat_size = metrics["domain_size"]
