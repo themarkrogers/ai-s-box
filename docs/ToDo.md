@@ -8,13 +8,22 @@ Related docs:
 * [explanation/s-box-metrics.md](explanation/s-box-metrics.md) -- mathematics of evaluator scores
 * [architecture/README.md](architecture/README.md) -- components and research targets
 
-Historical notes folded here include Rijndael-style constructions for project alphabets and existing
-S-box generator / analyzer packages.
+Historical notes folded here include Rijndael-style constructions for project alphabets and existing S-box generator /
+analyzer packages.
 
 ## 1. Acceptance thresholds for product-group sizes
 
-* Choose cryptographic (not just optimizer) cutoffs for `max_modular_ddt_entry` /
-  `max_character_sum_correlation` across `n` in `5..11` and mixed products
+* Choose cryptographic (not just optimizer) cutoffs for `max_modular_ddt_entry` / `max_character_sum_correlation` across
+  `n` in `5..11` and mixed products
+  * Make a 5x5x5 cube
+  * Make a 5x5x7 cuboid
+  * Make a 5x7x7 cuboid
+  * Make a 7x7x7 cuboid
+  * Make a 5x5x11 cuboid
+  * Make a 5x7x11 cuboid
+  * Make a 5x11x11 cuboid
+  * Make a 7x11x11 cuboid
+  * Make a 11x11x11 cuboid
 * Keep `evaluate_s_box` as the scoring owner; do not invent XOR results for non-`2**k` domains
 
 ## 2. Broader experiment coverage
