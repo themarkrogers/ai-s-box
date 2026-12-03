@@ -67,10 +67,19 @@ With Ollama available (default single target `3,3,125`):
 PYTHONPATH=. uv run python src/agent-s-box.py --input-length 3 --output-length 3 --num-unique-symbols 125
 ```
 
-Offline dry-run against a saved model response:
+Generate the first `5x5x5` cube candidate and save the parsed table as TSV (reloadable with
+`load_s_box_tsv`):
 
 ```bash
-PYTHONPATH=. uv run python src/agent-s-box.py --raw-response path/to/response.txt
+PYTHONPATH=. uv run python src/agent-s-box.py --input-length 3 --output-length 3 \
+  --num-unique-symbols 125 --save-tsv logs/first-5x5x5.tsv
+```
+
+Offline dry-run against a saved model response (optional `--save-tsv` uses the same write path):
+
+```bash
+PYTHONPATH=. uv run python src/agent-s-box.py --raw-response path/to/response.txt \
+  --save-tsv logs/first-5x5x5.tsv
 ```
 
 Evaluation-only sweeps (identity tables by default; add `--generate` to call the LLM):

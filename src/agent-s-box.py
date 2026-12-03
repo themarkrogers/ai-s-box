@@ -25,7 +25,7 @@ from src.primary_targets import (
     evaluate_primary_targets,
     prompt_params_for_edge,
 )
-from src.utils import get_s_box_for, parse_s_box_from_llm_output
+from src.utils import get_s_box_for, parse_s_box_from_llm_output, save_s_box_tsv
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -48,6 +48,15 @@ def build_parser() -> argparse.ArgumentParser:
         "--raw-response",
         default=None,
         help="Skip the LLM call and parse this file as model output (offline / dry-run)",
+    )
+    parser.add_argument(
+        "--save-tsv",
+        default=None,
+        metavar="PATH",
+        help=(
+            "After a successful single-target parse, write the candidate table as TSV "
+            "to PATH (round-trips with load_s_box_tsv)"
+        ),
     )
     parser.add_argument(
         "--primary-targets",
@@ -118,6 +127,14 @@ def _run_single_target(args: argparse.Namespace) -> int:
         return 1
 
     assert isinstance(candidate, list)
+    if args.save_tsv is not None:
+        try:
+            save_s_box_tsv(args.save_tsv, candidate)
+        except Exception as exc:  # noqa: BLE001 -- surface write failures clearly
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+        print(f"saved_tsv: {args.save_tsv}")
+
     metrics = evaluate_s_box(
         s_box=candidate,
         num_input_length=args.input_length,
@@ -243,6 +260,13 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     if args.mixed_factors and not args.bonus_mixed:
         print("error: --mixed-factors requires --bonus-mixed", file=sys.stderr)
+        return 2
+    if args.save_tsv is not None and (args.primary_targets or args.bonus_mixed):
+        print(
+            "error: --save-tsv applies to single-target mode only; "
+            "omit it when using --primary-targets or --bonus-mixed",
+            file=sys.stderr,
+        )
         return 2
     if args.primary_targets:
         return _run_primary_targets(args)

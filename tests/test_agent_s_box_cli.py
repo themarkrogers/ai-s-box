@@ -1,0 +1,84 @@
+"""CLI generate-and-save path for single-target mode (offline / raw-response)."""
+
+from __future__ import annotations
+
+import importlib.util
+import sys
+from pathlib import Path
+
+from src.evaluate_s_box import evaluate_s_box
+from src.primary_targets import identity_cube_table
+from src.utils import load_s_box_tsv
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+AGENT_PATH = REPO_ROOT / "src" / "agent-s-box.py"
+
+
+def _load_agent_module():
+    spec = importlib.util.spec_from_file_location("agent_s_box_cli", AGENT_PATH)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_single_target_save_tsv_from_raw_response(tmp_path: Path):
+    agent = _load_agent_module()
+    table = identity_cube_table(5)
+    raw_path = tmp_path / "response.txt"
+    raw_path.write_text(f"s_box = {table!r}\n", encoding="utf-8")
+    out_path = tmp_path / "first-5x5x5.tsv"
+
+    exit_code = agent.main(
+        [
+            "--raw-response",
+            str(raw_path),
+            "--save-tsv",
+            str(out_path),
+            "--input-length",
+            "3",
+            "--output-length",
+            "3",
+            "--num-unique-symbols",
+            "125",
+        ]
+    )
+    assert exit_code == 0
+    assert out_path.is_file()
+
+    reloaded = load_s_box_tsv(out_path)
+    flat = [cell for row in reloaded for cell in row]
+    assert len(flat) == 125
+    assert reloaded == table
+
+    metrics = evaluate_s_box(
+        s_box=reloaded,
+        num_input_length=3,
+        num_output_length=3,
+        num_unique_symbols=125,
+    )
+    assert metrics["product_group_factors"] == (5, 5, 5)
+    assert metrics["cube_edge"] == 5
+    assert metrics["max_modular_ddt_entry"] is not None
+    assert metrics["max_character_sum_correlation"] is not None
+    assert metrics["max_ddt_entry"] is None
+    assert metrics["max_linear_correlation"] is None
+
+
+def test_parse_failure_does_not_write_tsv(tmp_path: Path):
+    agent = _load_agent_module()
+    raw_path = tmp_path / "bad.txt"
+    raw_path.write_text("not a valid s_box assignment\n", encoding="utf-8")
+    out_path = tmp_path / "should-not-exist.tsv"
+
+    exit_code = agent.main(
+        [
+            "--raw-response",
+            str(raw_path),
+            "--save-tsv",
+            str(out_path),
+        ]
+    )
+    assert exit_code == 1
+    assert not out_path.exists()

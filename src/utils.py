@@ -29,6 +29,16 @@ def load_s_box_tsv(path: Path | str) -> list[list[str]]:
     return rows
 
 
+def save_s_box_tsv(path: Path | str, table: list[list[str]]) -> None:
+    """Write a ``list[list[str]]`` S-box as tab-separated rows (inverse of ``load_s_box_tsv``)."""
+    if not table:
+        raise ValueError("Cannot save an empty S-box table")
+    if not all(isinstance(row, list) and row for row in table):
+        raise ValueError("S-box table must be a non-empty list of non-empty rows")
+    lines = ["\t".join(cell for cell in row) + "\n" for row in table]
+    Path(path).write_text("".join(lines), encoding="utf-8")
+
+
 def create_system_prompt(
     forward_tsv: Path | None = None,
     reverse_tsv: Path | None = None,
