@@ -1,52 +1,144 @@
-"""
-Make a dspy.Signature that takes in English and outputs python3 code
-* Ensure that the output of the generated python3 code is always a list[list[str]]
+"""DSPy module and BootstrapFewShot wiring for S-box generation.
 
-Make a dspy.Module that leverages that Signature
-* Use the validate_s_box function to assign a score
-* Use the known-good s-boxes as Few Shot examples to seed the AI Program
-* Iterate until a few candidate s-boxes are generated
-* Write those to disk (as we validate each one)
+Metric shape for optimizers: ``metric(example, pred, trace=None) -> bool | float``.
+When ``trace`` is not ``None`` (optimizer / bootstrap path), return a boolean pass/fail.
+When evaluating, a float fitness is fine.
+
+``dspy.Suggest`` can constrain intermediate generations in custom modules; this PoC keeps
+the module minimal (no unused retriever). TextGrad-style prompt optimization is a follow-on
+idea -- see ``docs/roadmap.sh`` and ``docs/alternative-approaches.md``.
 """
+
+from __future__ import annotations
 
 from typing import Any
 
-from dspy.teleprompt import BootstrapFewShot
 import dspy
+from dspy.teleprompt import BootstrapFewShot
 
 from src.evaluate_s_box import evaluate_s_box
+from src.utils import DATA_DIR, load_s_box_tsv, parse_s_box_from_llm_output
 
 
 class CryptographicSBoxQA(dspy.Signature):
-    """
-    Generate python3 function that creates a 2-dimensional array of strings representing a cryptographic S-box.
-    """
+    """Generate Python 3 that builds a cryptographic S-box as list[list[str]]."""
 
-    question = dspy.InputField(desc="input_length: int, output_length: int, num_unique_symbols: int")
-    # answer = dspy.OutputField(desc="a python3 function that returns a list[list[str]]")
-    answer = dspy.OutputField(desc="a list[list[str]]")
-
-
-# def evaluate_s_box_code(s_box_function: func) -> float:
-#     ...
+    question = dspy.InputField(
+        desc="Parameters: input_length, output_length, num_unique_symbols (comma-separated or prose)"
+    )
+    answer = dspy.OutputField(
+        desc="Python 3 code that assigns s_box: list[list[str]] with the requested flattened size"
+    )
 
 
 class CryptographicSBoxModule(dspy.Module):
-    def __init__(self, num_passages=3):
+    """Chain-of-thought generator without retrieval (few-shots come from the teleprompter)."""
+
+    def __init__(self) -> None:
         super().__init__()
-        self.retrieve = dspy.Retrieve(k=num_passages)
-        tuple_str = "(input_length, output_length, num_unique_symbols)"
-        self.generate_answer = dspy.ChainOfThought(f"{tuple_str} -> python3 function")
+        self.generate_answer = dspy.ChainOfThought(CryptographicSBoxQA)
 
-    def forward(self, question):
-        context = self.retrieve(question).passages
-        prediction = self.generate_answer(context=context, question=question)
-        return dspy.Prediction(context=context, answer=prediction.answer)
+    def forward(self, question: str):
+        prediction = self.generate_answer(question=question)
+        return dspy.Prediction(answer=prediction.answer)
 
 
-def build_s_box_teleprompter(train_set: Any) -> Any:  # ToDo: Determine actual types & tighten signature
-    # Set up a basic teleprompter, which will compile our AI program.
-    teleprompter = BootstrapFewShot(metric=evaluate_s_box)
+def _parse_question_params(question: str) -> tuple[int, int, int]:
+    """Best-effort parse of ``input_length, output_length, num_unique_symbols`` from the question."""
+    parts = [p.strip() for p in question.replace(" ", "").split(",") if p.strip()]
+    if len(parts) >= 3:
+        return int(parts[0]), int(parts[1]), int(parts[2])
+    raise ValueError(f"Expected question like '3,3,125' with three integers; got {question!r}")
 
-    compiled_s_box_program = teleprompter.compile(CryptographicSBoxModule(), trainset=train_set)  # Compile!
-    return compiled_s_box_program
+
+def s_box_dspy_metric(example: Any, pred: Any, trace: Any = None) -> bool | float:
+    """Adapter from ``evaluate_s_box`` results to a BootstrapFewShot-compatible metric.
+
+    Fitness policy:
+    * Parse failure -> fail / 0.0
+    * When XOR DDT is available: prefer domain consistency and lower ``max_ddt_entry``
+    * When DDT / WHT are ``None`` (non-``2**k``): structural score only -- flattened size
+      must match ``num_unique_symbols`` (do not invent XOR scores)
+    """
+    answer = getattr(pred, "answer", pred)
+    try:
+        table = parse_s_box_from_llm_output(str(answer))
+    except ValueError:
+        return False if trace is not None else 0.0
+
+    question = getattr(example, "question", None) or getattr(example, "input_length", None)
+    if isinstance(question, str):
+        try:
+            n_in, n_out, n_sym = _parse_question_params(question)
+        except ValueError:
+            n_in = int(getattr(example, "input_length", 8))
+            n_out = int(getattr(example, "output_length", 8))
+            n_sym = int(getattr(example, "num_unique_symbols", len(table) * len(table[0])))
+    else:
+        n_in = int(getattr(example, "input_length", 8))
+        n_out = int(getattr(example, "output_length", 8))
+        n_sym = int(getattr(example, "num_unique_symbols", len(table) * len(table[0])))
+
+    metrics = evaluate_s_box(
+        s_box=table,
+        num_input_length=n_in,
+        num_output_length=n_out,
+        num_unique_symbols=n_sym,
+    )
+
+    flat_size = metrics["domain_size"]
+    if metrics["max_ddt_entry"] is not None:
+        # Smaller differential uniformity is better; AES reference is 4.
+        score = 1.0 / (1.0 + float(metrics["max_ddt_entry"]))
+        if metrics["domain_consistency"]:
+            score += 0.5
+        if metrics["range_consistency"]:
+            score += 0.25
+        passed = bool(metrics["domain_consistency"] and metrics["max_ddt_entry"] <= 16)
+    else:
+        # Honest non-2**k handling: structural match only.
+        score = 1.0 if flat_size == n_sym else 0.0
+        passed = flat_size == n_sym
+
+    if trace is not None:
+        return passed
+    return score
+
+
+def load_few_shot_trainset() -> list[dspy.Example]:
+    """Build labeled demos from on-disk Rijndael tables (power-of-two references)."""
+    forward = load_s_box_tsv(DATA_DIR / "rijndael-forward.tsv")
+    reverse = load_s_box_tsv(DATA_DIR / "rijndael-reverse.tsv")
+
+    def _code_for(table: list[list[str]]) -> str:
+        return f"s_box = {table!r}"
+
+    examples = [
+        dspy.Example(
+            question="8,8,256",
+            answer=_code_for(forward),
+        ).with_inputs("question"),
+        dspy.Example(
+            question="8,8,256",
+            answer=_code_for(reverse),
+        ).with_inputs("question"),
+    ]
+    return examples
+
+
+def configure_lm(model: str = "ollama_chat/mistral", api_key: str | None = None) -> dspy.LM:
+    """Configure a DSPy LM using current ``dspy.LM`` / ``dspy.configure`` practices."""
+    kwargs: dict[str, Any] = {}
+    if api_key is not None:
+        kwargs["api_key"] = api_key
+    lm = dspy.LM(model, **kwargs)
+    dspy.configure(lm=lm)
+    return lm
+
+
+def build_s_box_teleprompter(train_set: Any | None = None) -> Any:
+    """Compile ``CryptographicSBoxModule`` with BootstrapFewShot and the metric adapter."""
+    if train_set is None:
+        train_set = load_few_shot_trainset()
+    teleprompter = BootstrapFewShot(metric=s_box_dspy_metric)
+    return teleprompter.compile(CryptographicSBoxModule(), trainset=train_set)

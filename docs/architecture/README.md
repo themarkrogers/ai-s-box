@@ -2,7 +2,7 @@
 
 AI S-Box is a research prototype: generate candidate substitution boxes with an LLM, then score
 them with classical cryptographic metrics. The evaluator is the stable core; generation paths are
-still experimental.
+experimental PoC surfaces.
 
 ![XKCD 538: Security](https://imgs.xkcd.com/comics/security.png)
 
@@ -27,16 +27,15 @@ flowchart LR
   llm --> gen
   gen -->|"list[list[str]] candidate"| eval
   researcher --> eval
-  dataFiles -.->|known examples for smoke checks| eval
+  dataFiles -.->|known examples for tests| eval
 ```
 
 | Component | Responsibility |
 | --- | --- |
 | `src/evaluate_s_box.py` | Flatten a 2D symbol table, compute DDT / WHT when domains are bit-sized, return a metrics dict |
-| `src/utils.py` + `data/` | Build prompts from the system template and known S-boxes; call Ollama |
-| `src/dspy_utils.py` + `notebooks/generate_s_box.ipynb` | DSPy module / teleprompter sketch that intends to use evaluation as a metric |
-| `src/agent-s-box.py` | One-shot CLI-style generation entry for fixed `3,3,125` parameters |
-| Tutorial scripts / `dspy_tutorial.ipynb` | Learning scratchpads around DSPy and TextGrad; not a second product surface |
+| `src/utils.py` + `data/` | Build prompts from the system template and known S-boxes; parse LLM Python/`s_box` output; call Ollama |
+| `src/dspy_utils.py` + `notebooks/generate_s_box.ipynb` | DSPy module / BootstrapFewShot with a metric adapter over `evaluate_s_box` |
+| `src/agent-s-box.py` | CLI PoC entry (default parameters `3,3,125`): candidate + metrics, or a clear parse/LM error |
 
 Dependency direction in practice:
 
@@ -48,12 +47,14 @@ Scoring should not depend on DSPy, Ollama, or notebooks.
 ## Domain concepts
 
 * **S-box table** -- `list[list[str]]` of output symbols. Hex and binary strings are preferred;
-  other tokens get an ad hoc integer mapping inside the evaluator.
+  other tokens get an ad hoc integer mapping inside the evaluator. Use `symbol_encoding="binary"`
+  for DES-style width-padded binary tokens.
 * **Parameters** -- `input_length`, `output_length`, `num_unique_symbols` describe the intended
-  alphabet. Prompt code treats these as character/symbol counts; the evaluator's DDT/WHT path
-  treats `num_input_length` / `num_output_length` as bit widths when checking `2**n` domains.
+  alphabet in prompts. The evaluator's DDT/WHT path treats `num_input_length` / `num_output_length`
+  as bit widths when checking `2**n` domains.
 * **Metrics** -- `domain_consistency`, `range_consistency`, `max_ddt_entry`,
   `max_linear_correlation`, `is_bent`. See the function docstring in `evaluate_s_box.py`.
+  `max_ddt_entry` / `max_linear_correlation` are `None` when XOR metrics do not apply.
 
 ## Research targets
 
@@ -64,7 +65,10 @@ The project goal is to produce cryptographically strong S-boxes for uncommon siz
   original project notes
 
 Those sizes often are not `2**k` domains. Bridging non-power-of-two alphabets to (or around) the
-current XOR DDT / WHT evaluator is an open design problem, not an implemented feature.
+current XOR DDT / WHT evaluator is an open design problem. The PoC documents skips; it does not
+invent XOR scores for domains such as `125`. Follow-on metric work is listed in
+[roadmap.sh](../roadmap.sh). Non-LLM generators and external analyzers are summarized in
+[alternative-approaches.md](../alternative-approaches.md).
 
 ## Sources of truth
 
@@ -79,10 +83,5 @@ current XOR DDT / WHT evaluator is an open design problem, not an implemented fe
 * [DES supplementary material](https://en.wikipedia.org/wiki/DES_supplementary_material)
 * DSPy tutorials: [video 1](https://www.youtube.com/watch?v=41EfOY0Ldkc),
   [video 2](https://www.youtube.com/watch?v=_ROckQHGHsU)
-* [TextGrad tutorial](https://www.youtube.com/watch?v=Qks4UEsRwl0)
-
-## Open notes
-
-See [ToDo](../ToDo.md) for research follow-ups (Rijndael-style constructions, existing S-box
-packages). Path mismatches between `src/utils.py` and on-disk `data/*.tsv` names are called out in
-[AGENTS.md](../../AGENTS.md).
+* [TextGrad tutorial](https://www.youtube.com/watch?v=Qks4UEsRwl0) (future optimizer idea; not a
+  PoC runtime dependency)

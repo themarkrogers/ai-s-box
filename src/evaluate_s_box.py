@@ -1,11 +1,23 @@
+"""Cryptographic S-box scoring (DDT, WHT, bent check).
+
+XOR-based DDT and Walsh-Hadamard metrics run only when the flattened table has
+``domain_size == 2**num_input_length`` (and WHT also requires range consistency with
+``2**num_output_length``). Research-target alphabets such as ``5**3 == 125`` are not
+power-of-two domains; those metrics are skipped (returned as ``None``) rather than
+inventing a non-XOR model.
+"""
+
+from __future__ import annotations
+
+from typing import Literal
+
+SymbolEncoding = Literal["auto", "hex", "binary", "map"]
+
+
 def compute_ddt(sbox, n_bits, num_output_length: int):
     """Compute XOR-based difference distribution table for a bitwise S-box."""
     size = 2**n_bits
-    # range size could be up to 2^m
-    # We'll index DDT as DDT[input_diff][output_diff].
-    # We'll find the maximum possible output_diff by checking the S-box outputs.
-    max_sbox_out = max(sbox)
-    # but to be safe, let's assume up to 2^num_output_length
+    # Index DDT as DDT[input_diff][output_diff]; size outputs as 2^num_output_length.
     out_size = 2**num_output_length
 
     ddt = [[0] * out_size for _ in range(size)]
@@ -66,20 +78,60 @@ def is_bent(n_in, n_out, max_corr):
     return abs(actual_non_normalized - expected_non_normalized) < 1e-9
 
 
+def _parse_symbol(
+    symbol: str,
+    encoding: SymbolEncoding,
+    symbol_to_int: dict[str, int],
+    next_id: list[int],
+) -> int:
+    """Map one table cell to an integer under the chosen encoding."""
+    if encoding == "hex":
+        return int(symbol, 16)
+    if encoding == "binary":
+        return int(symbol, 2)
+    if encoding == "map":
+        if symbol not in symbol_to_int:
+            symbol_to_int[symbol] = next_id[0]
+            next_id[0] += 1
+        return symbol_to_int[symbol]
+
+    # auto: hex, then binary, then arbitrary string map (historical default).
+    try:
+        return int(symbol, 16)
+    except ValueError:
+        try:
+            return int(symbol, 2)
+        except ValueError:
+            if symbol not in symbol_to_int:
+                symbol_to_int[symbol] = next_id[0]
+                next_id[0] += 1
+            return symbol_to_int[symbol]
+
+
 def evaluate_s_box(
-    s_box: list[list[str]], num_input_length: int, num_output_length: int, num_unique_symbols: int
+    s_box: list[list[str]],
+    num_input_length: int,
+    num_output_length: int,
+    num_unique_symbols: int,
+    *,
+    symbol_encoding: SymbolEncoding = "auto",
 ) -> dict:
     """
     Evaluate and score an S-box based on:
       1) Difference Distribution Table (DDT) & differential uniformity
-      2) Walsh–Hadamard Transform (WHT) & linear correlation
+      2) Walsh-Hadamard Transform (WHT) & linear correlation
       3) Bent function check (if n->n/2 bits)
 
     :param s_box: 2D array of output symbols. Dimensions depend on how the S-box was generated.
-    :param num_input_length: number of bits in the input
-    :param num_output_length: number of bits in the output
+    :param num_input_length: bit width of the input for XOR DDT / WHT (power-of-two path).
+    :param num_output_length: bit width of the output for XOR DDT / WHT (power-of-two path).
     :param num_unique_symbols: total unique symbols possible in the output alphabet
-    :return: A dictionary of evaluation metrics
+    :param symbol_encoding: how to parse cell strings -- ``"auto"`` (hex then binary then map),
+        ``"hex"``, ``"binary"``, or ``"map"``. Use ``"binary"`` for DES-style tokens like
+        ``"0010"`` so they are not misread as hex.
+    :return: A dictionary of evaluation metrics. ``max_ddt_entry`` / ``max_linear_correlation``
+        are ``None`` when the XOR model does not apply (non-``2**k`` domain or inconsistent
+        range).
     """
 
     # -------------------------------------------------------------------------
@@ -98,29 +150,13 @@ def evaluate_s_box(
     col_count = len(s_box[0])
 
     # A dictionary to store 'seen_symbol -> assigned_int'
-    symbol_to_int = {}
-    next_id = 0
+    symbol_to_int: dict[str, int] = {}
+    next_id = [0]
 
     for row in range(row_count):
         for col in range(col_count):
             symbol = s_box[row][col]
-
-            # Try to parse as hex
-            # e.g. '9f', '7c', ...
-            try:
-                value = int(symbol, 16)
-            except ValueError:
-                # If that fails, try binary
-                # e.g. '0010', '1110', ...
-                try:
-                    value = int(symbol, 2)
-                except ValueError:
-                    # Otherwise, map any arbitrary string/emoji
-                    if symbol not in symbol_to_int:
-                        symbol_to_int[symbol] = next_id
-                        next_id += 1
-                    value = symbol_to_int[symbol]
-
+            value = _parse_symbol(symbol, symbol_encoding, symbol_to_int, next_id)
             flat_sbox.append(value)
 
     domain_size = row_count * col_count  # total number of inputs found
@@ -148,10 +184,12 @@ def evaluate_s_box(
         # For differential uniformity, we often look at the max count
         # of nonzero input difference dx != 0.
         max_ddt_entry = max(
-            ddt[dx][dy] for dx in range(1, len(ddt)) for dy in range(len(ddt[dx]))  # skip dx=0 in some definitions
+            ddt[dx][dy]
+            for dx in range(1, len(ddt))
+            for dy in range(len(ddt[dx]))  # skip dx=0 in some definitions
         )
     else:
-        # If we cannot do standard XOR-based, we skip or do a fallback.
+        # Non-power-of-two domains: skip XOR DDT rather than inventing a model.
         pass
 
     # -------------------------------------------------------------------------
@@ -192,6 +230,9 @@ def evaluate_s_box(
         bent_flag = is_bent(num_input_length, num_output_length, max_linear_correlation)
 
     # 5. Synthesize
+    # num_unique_symbols is accepted for API compatibility with generators / prompts;
+    # classical XOR metrics do not consume it directly.
+    _ = num_unique_symbols
     results = {
         "domain_size": domain_size,
         "expected_domain_size": expected_domain_size,

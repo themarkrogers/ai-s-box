@@ -1,5 +1,9 @@
 # ToDo
 
-See if the Rijndael transformation that creates the Rijndael S-box can be adapted to my inputs.
+Open research follow-ups now live in:
 
-See if there are python packages that are already written to generate S-Boxes
+* [alternative-approaches.md](alternative-approaches.md) -- non-LLM generators and external tools
+* [roadmap.sh](roadmap.sh) -- planned work beyond the LLM / DSPy PoC
+
+Historical notes folded there include Rijndael-style constructions for project alphabets and
+existing S-box generator / analyzer packages.

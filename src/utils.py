@@ -1,37 +1,63 @@
-from dotenv import load_dotenv
-from typing import Any
+"""Prompt helpers, reference-table loading, and LLM response parsing."""
+
+from __future__ import annotations
+
+import ast
 import os
+import re
+from pathlib import Path
+from typing import Any
 
 import ollama
+from dotenv import load_dotenv
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+DATA_DIR = REPO_ROOT / "data"
 
 
-def create_system_prompt():
-    with open("../data/rijndael-8-forward.tsv", "r") as known_s_box_1_file:
-        known_s_box_1 = known_s_box_1_file.readlines()
-    with open("../data/rijndael-8-reverse.tsv", "r") as known_s_box_2_file:
-        known_s_box_2 = known_s_box_2_file.readlines()
-    with open("../data/system_prompt.txt", "r") as system_prompt_file:
-        raw_system_prompt = system_prompt_file.read()
+def load_s_box_tsv(path: Path | str) -> list[list[str]]:
+    """Load a tab-separated S-box table into ``list[list[str]]``."""
+    rows: list[list[str]] = []
+    with open(path, encoding="utf-8") as handle:
+        for line in handle:
+            line = line.strip()
+            if not line:
+                continue
+            rows.append(line.split("\t"))
+    if not rows:
+        raise ValueError(f"No S-box rows found in {path}")
+    return rows
 
-    system_prompt = raw_system_prompt.format(example_sbox_1=known_s_box_1, example_sbox_2=known_s_box_2)
 
-    return system_prompt
+def create_system_prompt(
+    forward_tsv: Path | None = None,
+    reverse_tsv: Path | None = None,
+    template_path: Path | None = None,
+) -> str:
+    """Build the system prompt from ``data/system_prompt.txt`` and known S-box TSVs."""
+    forward_path = forward_tsv or (DATA_DIR / "rijndael-forward.tsv")
+    reverse_path = reverse_tsv or (DATA_DIR / "rijndael-reverse.tsv")
+    prompt_path = template_path or (DATA_DIR / "system_prompt.txt")
+
+    known_s_box_1 = forward_path.read_text(encoding="utf-8")
+    known_s_box_2 = reverse_path.read_text(encoding="utf-8")
+    raw_system_prompt = prompt_path.read_text(encoding="utf-8")
+
+    return raw_system_prompt.format(example_sbox_1=known_s_box_1, example_sbox_2=known_s_box_2)
 
 
 def create_user_prompt(input_length: int, output_length: int, num_unique_symbols: int) -> str:
     return f"""Can you create a cryptographic s-box that fit these parameters?
 * number_of_characters_in_input: {input_length}
 * number_of_characters_in_output: {output_length}
-* number_of_possible_symbols: {num_unique_symbols}"""
+* number_of_possible_symbols: {num_unique_symbols}
+
+Return only Python 3 code that builds a variable named `s_box` as a list[list[str]]
+with exactly {num_unique_symbols} entries when flattened row-major."""
 
 
-def get_llm_response_for_prompt(system_prompt: str, user_prompt: str, model: Any = "mistral") -> Any:
-    # response = ollama.chat(model=model, messages=[
-    #     { "role": "user", "content": prompt }
-    # ])
-    # return response
+def get_llm_response_for_prompt(system_prompt: str, user_prompt: str, model: Any = "mistral") -> str:
     response = ollama.chat(
-        # model="bge-base",
         model=model,
         messages=[
             {
@@ -41,22 +67,116 @@ def get_llm_response_for_prompt(system_prompt: str, user_prompt: str, model: Any
             {"role": "user", "content": user_prompt},
         ],
     )
-    response_text = response["message"]["content"]
-    return response_text
+    return response["message"]["content"]
 
 
 def get_open_ai_api_key() -> str:
-    load_dotenv()  # Load environment variables from the .env file
+    load_dotenv()
     api_key = os.getenv("OPEN_AI_API_KEY", None)
     if api_key is None:
         raise ValueError("Could not find OpenAI Api Key")
     return api_key
 
 
-def get_s_box_for(input_length: int, output_length: int, num_unique_symbols: int, model_id: Any = "mistral") -> Any:
+def _strip_markdown_fences(text: str) -> str:
+    fence = re.search(r"```(?:python)?\s*([\s\S]*?)```", text, re.IGNORECASE)
+    if fence:
+        return fence.group(1).strip()
+    return text.strip()
+
+
+def _looks_like_str_table(value: object) -> bool:
+    if not isinstance(value, list) or not value:
+        return False
+    if not all(isinstance(row, list) and row for row in value):
+        return False
+    return all(isinstance(cell, str) for row in value for cell in row)
+
+
+def _table_from_ast(tree: ast.AST) -> list[list[str]] | None:
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name) and target.id in {"s_box", "sbox", "S_BOX"}:
+                    try:
+                        value = ast.literal_eval(node.value)
+                    except (ValueError, TypeError):
+                        continue
+                    if _looks_like_str_table(value):
+                        return value
+        if isinstance(node, ast.List) and isinstance(node.ctx, ast.Load):
+            try:
+                value = ast.literal_eval(node)
+            except (ValueError, TypeError):
+                continue
+            if _looks_like_str_table(value):
+                return value
+    return None
+
+
+def parse_s_box_from_llm_output(text: str) -> list[list[str]]:
+    """Extract a ``list[list[str]]`` S-box from model output (Python code or literal).
+
+    Preferred contract (see ``data/system_prompt.txt``): Python that assigns ``s_box``.
+    Raises ``ValueError`` with a clear message when parsing fails.
+    """
+    if not text or not text.strip():
+        raise ValueError("Empty LLM response; cannot parse an S-box table")
+
+    code = _strip_markdown_fences(text)
+
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        tree = None
+
+    if tree is not None:
+        table = _table_from_ast(tree)
+        if table is not None:
+            return table
+
+    # Last resort for research PoC: execute generated code in a tiny namespace and
+    # read ``s_box`` (or call a zero-arg ``main`` / ``build_s_box`` / ``generate_s_box``).
+    namespace: dict[str, Any] = {}
+    try:
+        exec(compile(code, "<llm_s_box>", "exec"), {"__builtins__": __builtins__}, namespace)
+    except Exception as exc:  # noqa: BLE001 -- surface model/code failures clearly
+        raise ValueError(f"Could not parse or execute LLM S-box output: {exc}") from exc
+
+    for key in ("s_box", "sbox", "S_BOX"):
+        candidate = namespace.get(key)
+        if _looks_like_str_table(candidate):
+            return candidate
+
+    for fn_name in ("build_s_box", "generate_s_box", "main", "create_s_box"):
+        fn = namespace.get(fn_name)
+        if callable(fn):
+            try:
+                result = fn()
+            except TypeError:
+                continue
+            if _looks_like_str_table(result):
+                return result
+
+    raise ValueError("LLM output did not yield a list[list[str]] named s_box (or a zero-arg builder returning one)")
+
+
+def get_s_box_for(
+    input_length: int,
+    output_length: int,
+    num_unique_symbols: int,
+    model_id: Any = "mistral",
+    *,
+    parse: bool = True,
+) -> list[list[str]] | str:
+    """Request an S-box from the LLM.
+
+    When ``parse`` is True (default), return a ``list[list[str]]`` or raise ``ValueError``.
+    When ``parse`` is False, return the raw model text.
+    """
     system_prompt = create_system_prompt()
     user_query = create_user_prompt(input_length, output_length, num_unique_symbols)
-
-    # output = run_text_bedrock_llm(prompt=query, system_prompt=system_prompt, model_id=model_id_sonnet)
     output = get_llm_response_for_prompt(system_prompt=system_prompt, user_prompt=user_query, model=model_id)
-    return output
+    if not parse:
+        return output
+    return parse_s_box_from_llm_output(output)
