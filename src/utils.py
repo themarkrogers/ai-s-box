@@ -195,12 +195,33 @@ def _prompt_exec_bindings(
     return bindings
 
 
+def _as_range_int(value: object) -> object:
+    """Coerce NumPy / near-integral floats to ``int`` for ``range`` (LLM cube-edge math)."""
+    if isinstance(value, bool):
+        return int(value)
+    if isinstance(value, int):
+        return value
+    if isinstance(value, np.integer):
+        return int(value)
+    if isinstance(value, (float, np.floating)):
+        as_float = float(value)
+        nearest = round(as_float)
+        if abs(as_float - nearest) <= 1e-9:
+            return int(nearest)
+    return value
+
+
+def _llm_range(*args: object) -> range:
+    return range(*(_as_range_int(arg) for arg in args))
+
+
 def _llm_exec_helpers() -> dict[str, Any]:
-    """Common scientific-Python names models omit importing (numpy is a runtime dep)."""
+    """Names and forgiving builtins models omit or misuse in generated builders."""
     return {
         "array": np.array,
         "np": np,
         "numpy": np,
+        "range": _llm_range,
     }
 
 
@@ -216,7 +237,8 @@ def parse_s_box_from_llm_output(
     Preferred contract (see ``data/system_prompt.txt``): Python that assigns ``s_box``.
     When prompt dimensions are known, inject the corresponding prompt-label names into the
     ``exec`` fallback namespace so procedural builders can reference them. Also inject
-    NumPy helpers (``array``, ``np``, ``numpy``) that models often use without importing.
+    NumPy helpers (``array``, ``np``, ``numpy``) and a ``range`` that accepts near-integral
+    NumPy/Python floats (cube-edge math often yields ``numpy.float64``).
     Raises ``ValueError`` with a clear message when parsing fails.
     """
     if not text or not text.strip():

@@ -107,3 +107,17 @@ def test_parse_s_box_exec_accepts_numpy_module_alias():
 s_box = np.array([["a", "b"], ["c", "d"]], dtype=object)
 """
     assert parse_s_box_from_llm_output(code) == [["a", "b"], ["c", "d"]]
+
+
+def test_parse_s_box_exec_range_accepts_numpy_float_edge():
+    code = """
+print("Estimated time to finish: 1250 ms")
+edge = np.cbrt(np.float64(number_of_possible_symbols))
+rows = []
+for r in range(edge):
+    rows.append([format(int(r * edge + c), "02x") for c in range(edge)])
+s_box = rows
+"""
+    table = parse_s_box_from_llm_output(code, num_unique_symbols=8)
+    assert len(table) == 2
+    assert table == [["00", "01"], ["02", "03"]]
