@@ -5,12 +5,16 @@ from __future__ import annotations
 import ast
 import os
 import re
+import signal
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import ollama
 from dotenv import load_dotenv
+
+# Bound runaway model builders (nested 343^3 loops, accidental ``while True``, etc.).
+_LLM_EXEC_TIMEOUT_S = 20.0
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DATA_DIR = REPO_ROOT / "data"
@@ -349,6 +353,31 @@ class _PatchedTimedelta64:
         np.timedelta64 = _REAL_NP_TIMEDELTA64  # type: ignore[misc]
 
 
+class _ExecDeadline:
+    """Raise ``TimeoutError`` if ``exec`` of model code exceeds ``seconds`` (Unix SIGALRM)."""
+
+    def __init__(self, seconds: float) -> None:
+        self.seconds = seconds
+        self._previous_handler: Any = None
+        self._supported = hasattr(signal, "SIGALRM") and hasattr(signal, "setitimer")
+
+    def _handle_alarm(self, _signum: int, _frame: Any) -> None:
+        raise TimeoutError(f"LLM S-box code exceeded exec timeout ({self.seconds:g}s)")
+
+    def __enter__(self) -> None:
+        if not self._supported or self.seconds <= 0:
+            return
+        self._previous_handler = signal.signal(signal.SIGALRM, self._handle_alarm)
+        signal.setitimer(signal.ITIMER_REAL, self.seconds)
+
+    def __exit__(self, *_exc: object) -> None:
+        if not self._supported or self.seconds <= 0:
+            return
+        signal.setitimer(signal.ITIMER_REAL, 0.0)
+        if self._previous_handler is not None:
+            signal.signal(signal.SIGALRM, self._previous_handler)
+
+
 def parse_s_box_from_llm_output(
     text: str,
     *,
@@ -366,7 +395,8 @@ def parse_s_box_from_llm_output(
     NumPy/Python floats (cube-edge math often yields ``numpy.float64``). During ``exec``,
     ``numpy.timedelta64`` is patched to ignore decorative timing-print failures (models
     often wrap unrelated array math in ``timedelta64``). Numeric ``list[list[int]]``
-    tables are coerced to hex strings.
+    tables are coerced to hex strings. ``exec`` is bounded by ``_LLM_EXEC_TIMEOUT_S`` so
+    runaway builders fail fast instead of hanging the CLI.
     When ``num_unique_symbols`` is set and ``enforce_size`` is True (default), the returned
     table must be rectangular with that flattened size. Pass ``enforce_size=False`` to keep
     prompt bindings while returning a parseable table even when size mismatches (callers can
@@ -402,7 +432,7 @@ def parse_s_box_from_llm_output(
         )
     )
     try:
-        with _PatchedTimedelta64():
+        with _PatchedTimedelta64(), _ExecDeadline(_LLM_EXEC_TIMEOUT_S):
             exec(compile(code, "<llm_s_box>", "exec"), namespace)
     except Exception as exc:  # noqa: BLE001 -- surface model/code failures clearly
         raise ValueError(f"Could not parse or execute LLM S-box output: {exc}") from exc
@@ -416,15 +446,17 @@ def parse_s_box_from_llm_output(
         fn = namespace.get(fn_name)
         if callable(fn):
             try:
-                result = fn()
+                with _ExecDeadline(_LLM_EXEC_TIMEOUT_S):
+                    result = fn()
             except TypeError:
                 continue
+            except Exception as exc:  # noqa: BLE001 -- treat builder failures like exec failures
+                raise ValueError(f"Could not parse or execute LLM S-box output: {exc}") from exc
             table = _coerce_str_table(result)
             if table is not None:
                 return require_requested_table_size(table, size_to_enforce)
 
     raise ValueError("LLM output did not yield a list[list[str]] named s_box (or a zero-arg builder returning one)")
-
 
 def get_s_box_for(
     input_length: int,

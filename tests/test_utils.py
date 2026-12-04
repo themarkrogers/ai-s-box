@@ -192,6 +192,23 @@ s_box = [[10, 11], [12, 13]]
     assert parse_s_box_from_llm_output(code, num_unique_symbols=4) == [["a", "b"], ["c", "d"]]
 
 
+def test_parse_s_box_exec_times_out_runaway_builders(monkeypatch: pytest.MonkeyPatch):
+    import src.utils as utils_mod
+
+    monkeypatch.setattr(utils_mod, "_LLM_EXEC_TIMEOUT_S", 0.25)
+    # Procedural assignment so the AST literal path cannot short-circuit before exec.
+    code = """
+import time
+rows = []
+time.sleep(5)
+rows.append(["00", "01"])
+rows.append(["02", "03"])
+s_box = rows
+"""
+    with pytest.raises(ValueError, match="exec timeout"):
+        parse_s_box_from_llm_output(code, num_unique_symbols=4)
+
+
 def test_parse_s_box_rejects_size_mismatch_when_requested():
     code = 's_box = [["00", "01"], ["02", "03"]]'
     with pytest.raises(ValueError, match="flattened size 4.*num_unique_symbols=8"):
