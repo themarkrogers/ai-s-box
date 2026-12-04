@@ -40,6 +40,14 @@ def test_save_s_box_tsv_round_trips_identity_cube(tmp_path: Path):
     assert len(flat) == 125
 
 
+def test_save_s_box_tsv_creates_missing_parent_dirs(tmp_path: Path):
+    table = [["00", "01"], ["02", "03"]]
+    path = tmp_path / "logs" / "nested" / "candidate.tsv"
+    assert not path.parent.exists()
+    save_s_box_tsv(path, table)
+    assert load_s_box_tsv(path) == table
+
+
 def test_scoreability_rejection_accepts_product_cube():
     table = identity_cube_table(5)
     metrics = evaluate_s_box(

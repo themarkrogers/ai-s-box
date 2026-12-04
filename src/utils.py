@@ -41,7 +41,9 @@ def save_s_box_tsv(path: Path | str, table: list[list[str]]) -> None:
     if not all(isinstance(row, list) and row for row in table):
         raise ValueError("S-box table must be a non-empty list of non-empty rows")
     lines = ["\t".join(cell for cell in row) + "\n" for row in table]
-    Path(path).write_text("".join(lines), encoding="utf-8")
+    destination = Path(path)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    destination.write_text("".join(lines), encoding="utf-8")
 
 
 def create_system_prompt(
