@@ -129,6 +129,19 @@ def test_prompts_discourage_unbound_prompt_label_names():
     assert "number_of_possible_symbols" in user_prompt
 
 
+def test_system_prompt_discourages_decorative_timing_prints():
+    system_prompt = create_system_prompt()
+    assert "decorative timing" in system_prompt.lower() or "estimated runtimes" in system_prompt.lower()
+    assert "includes print statements with the estimated time to finish" not in system_prompt
+
+
+def test_cube_user_prompt_names_edge_and_layout():
+    user_prompt = create_user_prompt(3, 3, 343)
+    assert "cube edge 7" in user_prompt
+    assert "7 rows of 49" in user_prompt
+    assert "numpy.timedelta64" in user_prompt
+
+
 def test_parse_s_box_exec_injects_numpy_array_helper():
     code = """
 s_box = array([
@@ -158,6 +171,25 @@ s_box = rows
 """
     table = parse_s_box_from_llm_output(code, num_unique_symbols=4)
     assert table == [["00", "01"], ["02", "03"]]
+
+
+def test_parse_s_box_exec_tolerates_broken_timedelta_timing_print():
+    # Live mistral output for 343 often wraps unrelated array math in timedelta64.
+    code = """
+import numpy as np
+s_box = [[0, 1], [2, 3]]
+print(f"Estimated time to finish: {np.timedelta64(np.diff(np.cumsum(np.abs(s_box))))}")
+s_box = [list(row) for row in s_box]
+"""
+    table = parse_s_box_from_llm_output(code, num_unique_symbols=4)
+    assert table == [["0", "1"], ["2", "3"]]
+
+
+def test_parse_s_box_exec_coerces_numeric_cells_to_hex_strings():
+    code = """
+s_box = [[10, 11], [12, 13]]
+"""
+    assert parse_s_box_from_llm_output(code, num_unique_symbols=4) == [["a", "b"], ["c", "d"]]
 
 
 def test_parse_s_box_rejects_size_mismatch_when_requested():

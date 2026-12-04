@@ -127,9 +127,13 @@ def create_user_prompt(
         )
         factor_line = f"\n* product_group_factors: {a},{b},{c}"
     elif expects_product_group_metrics(num_unique_symbols):
+        edge = round(num_unique_symbols ** (1.0 / 3.0))
         metric_guidance = (
             "Prefer low modular differential peaks and low character-sum correlation "
-            "for this cube alphabet; do not target XOR DDT / Walsh-Hadamard."
+            "for this cube alphabet; do not target XOR DDT / Walsh-Hadamard. "
+            f"Use cube edge {edge} (since {edge}**3 == {num_unique_symbols}); a convenient "
+            f"table shape is {edge} rows of {edge * edge} hex tokens (or any rectangular "
+            f"layout whose flattened length is exactly {num_unique_symbols})."
         )
         factor_line = ""
     else:
@@ -147,7 +151,8 @@ def create_user_prompt(
 Return only Python 3 code that builds a variable named `s_box` as a list[list[str]]
 with exactly {num_unique_symbols} entries when flattened row-major.
 Use concrete numeric literals (or locally assigned constants) for sizes; do not assume
-prompt labels such as number_of_possible_symbols are predefined Python names."""
+prompt labels such as number_of_possible_symbols are predefined Python names.
+Do not print estimated runtimes or call numpy.timedelta64 for decoration."""
 
 
 def get_llm_response_for_prompt(system_prompt: str, user_prompt: str, model: Any = "mistral") -> str:
@@ -179,6 +184,31 @@ def _strip_markdown_fences(text: str) -> str:
     return text.strip()
 
 
+def _is_table_cell(value: object) -> bool:
+    """True for string / integral / near-integral float cells models emit in tables."""
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, str):
+        return True
+    if isinstance(value, (int, np.integer)):
+        return True
+    if isinstance(value, (float, np.floating)):
+        as_float = float(value)
+        return abs(as_float - round(as_float)) <= 1e-9
+    return False
+
+
+def _cell_to_str(value: object) -> str:
+    """Normalize a cell to the hex-token strings used by identity cube tables."""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, (int, np.integer)):
+        return format(int(value), "x")
+    if isinstance(value, (float, np.floating)):
+        return format(int(round(float(value))), "x")
+    raise TypeError(f"Unsupported S-box cell type: {type(value)!r}")
+
+
 def _looks_like_str_table(value: object) -> bool:
     if not isinstance(value, list) or not value:
         return False
@@ -187,14 +217,26 @@ def _looks_like_str_table(value: object) -> bool:
     return all(isinstance(cell, str) for row in value for cell in row)
 
 
+def _looks_like_coercible_table(value: object) -> bool:
+    if not isinstance(value, list) or not value:
+        return False
+    if not all(isinstance(row, list) and row for row in value):
+        return False
+    return all(_is_table_cell(cell) for row in value for cell in row)
+
+
 def _coerce_str_table(value: object) -> list[list[str]] | None:
-    """Accept ``list[list[str]]`` or a 2-D NumPy object/string array of the same shape."""
+    """Accept ``list[list[str|number]]`` or a 2-D NumPy array of the same shape."""
     if _looks_like_str_table(value):
+        assert isinstance(value, list)
         return value
-    if isinstance(value, np.ndarray):
-        coerced = value.tolist()
-        if _looks_like_str_table(coerced):
-            return coerced
+    candidate: object = value.tolist() if isinstance(value, np.ndarray) else value
+    if _looks_like_str_table(candidate):
+        assert isinstance(candidate, list)
+        return candidate
+    if _looks_like_coercible_table(candidate):
+        assert isinstance(candidate, list)
+        return [[_cell_to_str(cell) for cell in row] for row in candidate]
     return None
 
 
@@ -271,6 +313,22 @@ def _llm_range(*args: object) -> range:
     return range(*(_as_range_int(arg) for arg in args))
 
 
+_REAL_NP_TIMEDELTA64 = np.timedelta64
+
+
+def _forgiving_timedelta64(*args: object, **kwargs: object) -> Any:
+    """Tolerate decorative ``np.timedelta64(...)`` timing prints in model output.
+
+    Models often wrap array diffs / cumsums in ``timedelta64`` when asked (or previously
+    asked) to print an estimated finish time. Those calls are unrelated to the S-box and
+    must not abort ``exec`` before ``s_box`` is assigned.
+    """
+    try:
+        return _REAL_NP_TIMEDELTA64(*args, **kwargs)
+    except (TypeError, ValueError):
+        return _REAL_NP_TIMEDELTA64(0, "ns")
+
+
 def _llm_exec_helpers() -> dict[str, Any]:
     """Names and forgiving builtins models omit or misuse in generated builders."""
     return {
@@ -279,6 +337,16 @@ def _llm_exec_helpers() -> dict[str, Any]:
         "numpy": np,
         "range": _llm_range,
     }
+
+
+class _PatchedTimedelta64:
+    """Temporarily replace ``numpy.timedelta64`` even after ``import numpy as np``."""
+
+    def __enter__(self) -> None:
+        np.timedelta64 = _forgiving_timedelta64  # type: ignore[assignment,misc]
+
+    def __exit__(self, *_exc: object) -> None:
+        np.timedelta64 = _REAL_NP_TIMEDELTA64  # type: ignore[misc]
 
 
 def parse_s_box_from_llm_output(
@@ -295,7 +363,10 @@ def parse_s_box_from_llm_output(
     When prompt dimensions are known, inject the corresponding prompt-label names into the
     ``exec`` fallback namespace so procedural builders can reference them. Also inject
     NumPy helpers (``array``, ``np``, ``numpy``) and a ``range`` that accepts near-integral
-    NumPy/Python floats (cube-edge math often yields ``numpy.float64``).
+    NumPy/Python floats (cube-edge math often yields ``numpy.float64``). During ``exec``,
+    ``numpy.timedelta64`` is patched to ignore decorative timing-print failures (models
+    often wrap unrelated array math in ``timedelta64``). Numeric ``list[list[int]]``
+    tables are coerced to hex strings.
     When ``num_unique_symbols`` is set and ``enforce_size`` is True (default), the returned
     table must be rectangular with that flattened size. Pass ``enforce_size=False`` to keep
     prompt bindings while returning a parseable table even when size mismatches (callers can
@@ -331,7 +402,8 @@ def parse_s_box_from_llm_output(
         )
     )
     try:
-        exec(compile(code, "<llm_s_box>", "exec"), namespace)
+        with _PatchedTimedelta64():
+            exec(compile(code, "<llm_s_box>", "exec"), namespace)
     except Exception as exc:  # noqa: BLE001 -- surface model/code failures clearly
         raise ValueError(f"Could not parse or execute LLM S-box output: {exc}") from exc
 
@@ -363,14 +435,19 @@ def get_s_box_for(
     parse: bool = True,
     enforce_size: bool = True,
     product_group_factors: tuple[int, int, int] | None = None,
+    attempts: int = 3,
 ) -> list[list[str]] | str:
     """Request an S-box from the LLM.
 
     When ``parse`` is True (default), return a ``list[list[str]]`` or raise ``ValueError``.
-    When ``parse`` is False, return the raw model text.
+    When ``parse`` is False, return the raw model text from a single call.
     ``enforce_size`` is forwarded to ``parse_s_box_from_llm_output`` (ignored when ``parse``
-    is False).
+    is False). When parsing, retry up to ``attempts`` times on parse/exec failure (flaky
+    model builders are common for larger cubes such as 343).
     """
+    if attempts < 1:
+        raise ValueError(f"attempts must be >= 1; got {attempts}")
+
     system_prompt = create_system_prompt()
     user_query = create_user_prompt(
         input_length,
@@ -378,13 +455,34 @@ def get_s_box_for(
         num_unique_symbols,
         product_group_factors=product_group_factors,
     )
-    output = get_llm_response_for_prompt(system_prompt=system_prompt, user_prompt=user_query, model=model_id)
     if not parse:
-        return output
-    return parse_s_box_from_llm_output(
-        output,
-        input_length=input_length,
-        output_length=output_length,
-        num_unique_symbols=num_unique_symbols,
-        enforce_size=enforce_size,
-    )
+        return get_llm_response_for_prompt(system_prompt=system_prompt, user_prompt=user_query, model=model_id)
+
+    last_error: Exception | None = None
+    last_table: list[list[str]] | None = None
+    for _ in range(attempts):
+        output = get_llm_response_for_prompt(system_prompt=system_prompt, user_prompt=user_query, model=model_id)
+        try:
+            # Parse without size enforcement so a final undersized table can still be
+            # returned when enforce_size=False (CLI --save-tsv contract).
+            table = parse_s_box_from_llm_output(
+                output,
+                input_length=input_length,
+                output_length=output_length,
+                num_unique_symbols=num_unique_symbols,
+                enforce_size=False,
+            )
+        except ValueError as exc:
+            last_error = exc
+            continue
+        last_table = table
+        try:
+            require_requested_table_size(table, num_unique_symbols)
+        except ValueError as exc:
+            last_error = exc
+            continue
+        return table
+    if not enforce_size and last_table is not None:
+        return last_table
+    assert last_error is not None
+    raise last_error
