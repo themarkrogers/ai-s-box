@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 from src.evaluate_s_box import evaluate_s_box
+from src.mixed_targets import identity_mixed_table
 from src.primary_targets import identity_cube_table
 from src.utils import load_s_box_tsv
 
@@ -174,3 +175,119 @@ def test_unscoreable_full_size_raw_response_saves_tsv_then_rejects(tmp_path: Pat
     assert exit_code == 1
     assert out_path.is_file()
     assert load_s_box_tsv(out_path) == table
+
+
+def test_single_target_mixed_factors_scores_identity_5x5x7(tmp_path: Path):
+    agent = _load_agent_module()
+    factors = (5, 5, 7)
+    table = identity_mixed_table(factors)
+    raw_path = tmp_path / "response-5x5x7.txt"
+    raw_path.write_text(f"s_box = {table!r}\n", encoding="utf-8")
+    out_path = tmp_path / "first-5x5x7.tsv"
+
+    exit_code = agent.main(
+        [
+            "--raw-response",
+            str(raw_path),
+            "--save-tsv",
+            str(out_path),
+            "--input-length",
+            "3",
+            "--output-length",
+            "3",
+            "--num-unique-symbols",
+            "175",
+            "--mixed-factors",
+            "5x5x7",
+        ]
+    )
+    assert exit_code == 0
+    assert out_path.is_file()
+    reloaded = load_s_box_tsv(out_path)
+    assert reloaded == table
+
+    metrics = evaluate_s_box(
+        s_box=reloaded,
+        num_input_length=3,
+        num_output_length=3,
+        num_unique_symbols=175,
+        product_group_factors=factors,
+    )
+    assert metrics["product_group_factors"] == (5, 5, 7)
+    assert metrics["cube_edge"] is None
+    assert metrics["max_modular_ddt_entry"] is not None
+    assert metrics["max_character_sum_correlation"] is not None
+    assert metrics["max_ddt_entry"] is None
+
+
+def test_single_target_mixed_factors_undersized_saves_then_rejects(tmp_path: Path):
+    agent = _load_agent_module()
+    raw_path = tmp_path / "undersized-mixed.txt"
+    raw_path.write_text('s_box = [["00", "01", "02"], ["03", "04", "05"], ["06", "07", "08"]]\n', encoding="utf-8")
+    out_path = tmp_path / "undersized-5x5x7.tsv"
+
+    exit_code = agent.main(
+        [
+            "--raw-response",
+            str(raw_path),
+            "--save-tsv",
+            str(out_path),
+            "--input-length",
+            "3",
+            "--output-length",
+            "3",
+            "--num-unique-symbols",
+            "175",
+            "--mixed-factors",
+            "5x5x7",
+        ]
+    )
+    assert exit_code == 1
+    assert out_path.is_file()
+    reloaded = load_s_box_tsv(out_path)
+    assert len([cell for row in reloaded for cell in row]) == 9
+
+
+def test_single_target_non_cube_without_factors_fails_scoreability(tmp_path: Path, capsys):
+    agent = _load_agent_module()
+    table = identity_mixed_table((5, 5, 7))
+    raw_path = tmp_path / "no-factors.txt"
+    raw_path.write_text(f"s_box = {table!r}\n", encoding="utf-8")
+    out_path = tmp_path / "no-factors-5x5x7.tsv"
+
+    exit_code = agent.main(
+        [
+            "--raw-response",
+            str(raw_path),
+            "--save-tsv",
+            str(out_path),
+            "--input-length",
+            "3",
+            "--output-length",
+            "3",
+            "--num-unique-symbols",
+            "175",
+        ]
+    )
+    assert exit_code == 1
+    assert out_path.is_file()
+    err = capsys.readouterr().err
+    assert "power-of-two alphabet" in err
+
+
+def test_single_target_mixed_factors_rejects_symbol_mismatch(tmp_path: Path, capsys):
+    agent = _load_agent_module()
+    raw_path = tmp_path / "unused.txt"
+    raw_path.write_text("s_box = []\n", encoding="utf-8")
+    exit_code = agent.main(
+        [
+            "--raw-response",
+            str(raw_path),
+            "--num-unique-symbols",
+            "125",
+            "--mixed-factors",
+            "5x5x7",
+        ]
+    )
+    assert exit_code == 2
+    assert "does not match" in capsys.readouterr().err

@@ -1,7 +1,8 @@
 """LLM PoC entry: request a 3 x 3-style S-box, parse it, and score it.
 
-Single-target mode (default) generates or parses one candidate. ``--primary-targets``
-runs an evaluation sweep across ``n**3`` for each ``n`` in ``5..11``.
+Single-target mode (default) generates or parses one candidate; optional
+``--mixed-factors`` supplies explicit product-group factors for unequal alphabets.
+``--primary-targets`` runs an evaluation sweep across ``n**3`` for each ``n`` in ``5..11``.
 ``--bonus-mixed`` scores a bonus mixed product (default ``5x5x6``) with explicit factors.
 """
 
@@ -86,7 +87,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--mixed-factors",
         default=None,
-        help="With --bonus-mixed, factors as '5,5,6' or '5x5x6' (default 5x5x6)",
+        help=(
+            "Product factors as '5,5,7' or '5x5x7' for single-target scoring/prompts, "
+            "or with --bonus-mixed (bonus default 5x5x6)"
+        ),
     )
     parser.add_argument(
         "--generate",
@@ -125,9 +129,38 @@ def _maybe_save_tsv(path: str, candidate: list[list[str]]) -> str | None:
     return None
 
 
+def _resolve_single_target_factors(
+    args: argparse.Namespace,
+) -> tuple[tuple[int, int, int] | None, int | None]:
+    """Parse optional ``--mixed-factors`` and validate ``num_unique_symbols == a*b*c``.
+
+    Returns ``(factors, error_exit_code)``. On success ``error_exit_code`` is ``None``.
+    """
+    if args.mixed_factors is None:
+        return None, None
+    try:
+        factors = parse_factors_arg(args.mixed_factors)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return None, 2
+    _, _, expected_symbols = prompt_params_for_factors(factors)
+    if args.num_unique_symbols != expected_symbols:
+        print(
+            f"error: --num-unique-symbols {args.num_unique_symbols} does not match "
+            f"--mixed-factors {format_factors(factors)} (product {expected_symbols})",
+            file=sys.stderr,
+        )
+        return None, 2
+    return factors, None
+
+
 def _run_single_target(args: argparse.Namespace) -> int:
     # Parse without size enforcement so --save-tsv can persist a table that is the
     # wrong flattened length; size / scoreability still reject after the write.
+    factors, factor_error = _resolve_single_target_factors(args)
+    if factor_error is not None:
+        return factor_error
+
     try:
         if args.raw_response is not None:
             text = Path(args.raw_response).read_text(encoding="utf-8")
@@ -146,6 +179,7 @@ def _run_single_target(args: argparse.Namespace) -> int:
                 model_id=args.model,
                 parse=True,
                 enforce_size=False,
+                product_group_factors=factors,
             )
     except Exception as exc:  # noqa: BLE001 -- CLI must surface LM/parse failures clearly
         print(f"error: {exc}", file=sys.stderr)
@@ -171,10 +205,12 @@ def _run_single_target(args: argparse.Namespace) -> int:
         num_input_length=args.input_length,
         num_output_length=args.output_length,
         num_unique_symbols=args.num_unique_symbols,
+        product_group_factors=factors,
     )
     rejection = scoreability_rejection(
         metrics,
         num_unique_symbols=args.num_unique_symbols,
+        product_group_factors=factors,
     )
     if rejection is not None:
         print(f"error: {rejection}", file=sys.stderr)
@@ -296,8 +332,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.primary_targets and args.bonus_mixed:
         print("error: use only one of --primary-targets or --bonus-mixed", file=sys.stderr)
         return 2
-    if args.mixed_factors and not args.bonus_mixed:
-        print("error: --mixed-factors requires --bonus-mixed", file=sys.stderr)
+    if args.mixed_factors and args.primary_targets:
+        print(
+            "error: --mixed-factors applies to single-target or --bonus-mixed; "
+            "omit it when using --primary-targets",
+            file=sys.stderr,
+        )
         return 2
     if args.save_tsv is not None and (args.primary_targets or args.bonus_mixed):
         print(
