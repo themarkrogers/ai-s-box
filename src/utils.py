@@ -84,6 +84,31 @@ def expects_product_group_metrics(
     return _is_perfect_cube(num_unique_symbols) and not _is_power_of_two(num_unique_symbols)
 
 
+def scoreability_rejection(
+    metrics: dict,
+    *,
+    num_unique_symbols: int,
+    product_group_factors: tuple[int, int, int] | None = None,
+) -> str | None:
+    """Return an error message when the candidate is not scoreable for this request."""
+    if expects_product_group_metrics(
+        num_unique_symbols,
+        product_group_factors=product_group_factors,
+    ):
+        if metrics["max_modular_ddt_entry"] is None or metrics["max_character_sum_correlation"] is None:
+            return (
+                "candidate is not scoreable for this product-group alphabet "
+                "(max_modular_ddt_entry / max_character_sum_correlation missing)"
+            )
+        return None
+    if not metrics["domain_consistency"] or metrics["max_ddt_entry"] is None:
+        return (
+            "candidate is not scoreable for this power-of-two alphabet "
+            "(domain_consistency false or max_ddt_entry missing)"
+        )
+    return None
+
+
 def create_user_prompt(
     input_length: int,
     output_length: int,
@@ -123,6 +148,7 @@ Return only Python 3 code that builds a variable named `s_box` as a list[list[st
 with exactly {num_unique_symbols} entries when flattened row-major.
 Use concrete numeric literals (or locally assigned constants) for sizes; do not assume
 prompt labels such as number_of_possible_symbols are predefined Python names."""
+
 
 def get_llm_response_for_prompt(system_prompt: str, user_prompt: str, model: Any = "mistral") -> str:
     response = ollama.chat(
@@ -201,15 +227,10 @@ def require_requested_table_size(
         return table
     row_lengths = [len(row) for row in table]
     if not row_lengths or any(length != row_lengths[0] for length in row_lengths):
-        raise ValueError(
-            f"S-box table must be rectangular list[list[str]]; row lengths={row_lengths}"
-        )
+        raise ValueError(f"S-box table must be rectangular list[list[str]]; row lengths={row_lengths}")
     flat_size = sum(row_lengths)
     if flat_size != num_unique_symbols:
-        raise ValueError(
-            f"S-box flattened size {flat_size} does not match "
-            f"num_unique_symbols={num_unique_symbols}"
-        )
+        raise ValueError(f"S-box flattened size {flat_size} does not match num_unique_symbols={num_unique_symbols}")
     return table
 
 
@@ -331,6 +352,7 @@ def parse_s_box_from_llm_output(
                 return require_requested_table_size(table, size_to_enforce)
 
     raise ValueError("LLM output did not yield a list[list[str]] named s_box (or a zero-arg builder returning one)")
+
 
 def get_s_box_for(
     input_length: int,

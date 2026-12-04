@@ -83,6 +83,13 @@ PYTHONPATH=. uv run python src/agent-s-box.py --raw-response path/to/response.tx
   --save-tsv logs/first-5x5x5.tsv
 ```
 
+Re-score a saved TSV offline (factors from an `AxBxC` filename token, or `--factors`):
+
+```bash
+PYTHONPATH=. uv run python scripts/verify_s_box_tsv.py logs/first-5x5x5.tsv
+PYTHONPATH=. uv run python scripts/verify_s_box_tsv.py logs/first-5x5x7.tsv --factors 5x5x7
+```
+
 Evaluation-only sweeps (identity tables by default; add `--generate` to call the LLM):
 
 ```bash

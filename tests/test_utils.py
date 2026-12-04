@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from src.evaluate_s_box import evaluate_s_box
 from src.primary_targets import identity_cube_table
 from src.utils import (
     create_system_prompt,
@@ -11,6 +12,7 @@ from src.utils import (
     load_s_box_tsv,
     parse_s_box_from_llm_output,
     save_s_box_tsv,
+    scoreability_rejection,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -36,6 +38,41 @@ def test_save_s_box_tsv_round_trips_identity_cube(tmp_path: Path):
     assert load_s_box_tsv(path) == table
     flat = [cell for row in load_s_box_tsv(path) for cell in row]
     assert len(flat) == 125
+
+
+def test_scoreability_rejection_accepts_product_cube():
+    table = identity_cube_table(5)
+    metrics = evaluate_s_box(
+        s_box=table,
+        num_input_length=3,
+        num_output_length=3,
+        num_unique_symbols=125,
+        product_group_factors=(5, 5, 5),
+    )
+    assert (
+        scoreability_rejection(
+            metrics,
+            num_unique_symbols=125,
+            product_group_factors=(5, 5, 5),
+        )
+        is None
+    )
+
+
+def test_scoreability_rejection_flags_missing_product_keys():
+    metrics = {
+        "domain_consistency": False,
+        "max_ddt_entry": None,
+        "max_modular_ddt_entry": None,
+        "max_character_sum_correlation": None,
+    }
+    message = scoreability_rejection(
+        metrics,
+        num_unique_symbols=125,
+        product_group_factors=(5, 5, 5),
+    )
+    assert message is not None
+    assert "product-group" in message
 
 
 def test_save_s_box_tsv_rejects_empty_table(tmp_path: Path):

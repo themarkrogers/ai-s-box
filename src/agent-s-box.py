@@ -26,11 +26,11 @@ from src.primary_targets import (
     prompt_params_for_edge,
 )
 from src.utils import (
-    expects_product_group_metrics,
     get_s_box_for,
     parse_s_box_from_llm_output,
     require_requested_table_size,
     save_s_box_tsv,
+    scoreability_rejection,
 )
 
 
@@ -116,34 +116,6 @@ def _print_metric_notes(metrics: dict) -> None:
         )
 
 
-def _scoreability_rejection(
-    metrics: dict,
-    *,
-    num_unique_symbols: int,
-    product_group_factors: tuple[int, int, int] | None = None,
-) -> str | None:
-    """Return an error message when the candidate is not scoreable for this request."""
-    if expects_product_group_metrics(
-        num_unique_symbols,
-        product_group_factors=product_group_factors,
-    ):
-        if (
-            metrics["max_modular_ddt_entry"] is None
-            or metrics["max_character_sum_correlation"] is None
-        ):
-            return (
-                "candidate is not scoreable for this product-group alphabet "
-                "(max_modular_ddt_entry / max_character_sum_correlation missing)"
-            )
-        return None
-    if not metrics["domain_consistency"] or metrics["max_ddt_entry"] is None:
-        return (
-            "candidate is not scoreable for this power-of-two alphabet "
-            "(domain_consistency false or max_ddt_entry missing)"
-        )
-    return None
-
-
 def _maybe_save_tsv(path: str, candidate: list[list[str]]) -> str | None:
     """Write ``candidate`` to ``path``; return an error message on failure."""
     try:
@@ -200,7 +172,7 @@ def _run_single_target(args: argparse.Namespace) -> int:
         num_output_length=args.output_length,
         num_unique_symbols=args.num_unique_symbols,
     )
-    rejection = _scoreability_rejection(
+    rejection = scoreability_rejection(
         metrics,
         num_unique_symbols=args.num_unique_symbols,
     )
