@@ -113,7 +113,12 @@ def _run_single_target(args: argparse.Namespace) -> int:
     try:
         if args.raw_response is not None:
             text = Path(args.raw_response).read_text(encoding="utf-8")
-            candidate = parse_s_box_from_llm_output(text)
+            candidate = parse_s_box_from_llm_output(
+                text,
+                input_length=args.input_length,
+                output_length=args.output_length,
+                num_unique_symbols=args.num_unique_symbols,
+            )
         else:
             candidate = get_s_box_for(
                 args.input_length,

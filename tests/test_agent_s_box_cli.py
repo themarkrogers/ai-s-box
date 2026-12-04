@@ -66,6 +66,37 @@ def test_single_target_save_tsv_from_raw_response(tmp_path: Path):
     assert metrics["max_linear_correlation"] is None
 
 
+def test_raw_response_exec_uses_prompt_bindings(tmp_path: Path):
+    agent = _load_agent_module()
+    raw_path = tmp_path / "procedural.txt"
+    raw_path.write_text(
+        "s_box = [[format(i, '02x') for i in range(j, j + 5)] "
+        "for j in range(0, number_of_possible_symbols, 5)]\n",
+        encoding="utf-8",
+    )
+    out_path = tmp_path / "bound-5x5x5.tsv"
+
+    exit_code = agent.main(
+        [
+            "--raw-response",
+            str(raw_path),
+            "--save-tsv",
+            str(out_path),
+            "--input-length",
+            "3",
+            "--output-length",
+            "3",
+            "--num-unique-symbols",
+            "125",
+        ]
+    )
+    assert exit_code == 0
+    assert out_path.is_file()
+    reloaded = load_s_box_tsv(out_path)
+    flat = [cell for row in reloaded for cell in row]
+    assert len(flat) == 125
+
+
 def test_parse_failure_does_not_write_tsv(tmp_path: Path):
     agent = _load_agent_module()
     raw_path = tmp_path / "bad.txt"

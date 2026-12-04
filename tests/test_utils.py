@@ -7,6 +7,7 @@ import pytest
 from src.primary_targets import identity_cube_table
 from src.utils import (
     create_system_prompt,
+    create_user_prompt,
     load_s_box_tsv,
     parse_s_box_from_llm_output,
     save_s_box_tsv,
@@ -55,3 +56,36 @@ def test_parse_s_box_from_markdown_fence():
 def test_parse_s_box_rejects_empty():
     with pytest.raises(ValueError, match="Empty"):
         parse_s_box_from_llm_output("   ")
+
+
+def test_parse_s_box_exec_injects_prompt_bindings():
+    code = """
+rows = []
+for i in range(0, number_of_possible_symbols, 2):
+    rows.append([format(i, "02x"), format(i + 1, "02x")])
+s_box = rows
+"""
+    table = parse_s_box_from_llm_output(
+        code,
+        input_length=2,
+        output_length=2,
+        num_unique_symbols=4,
+    )
+    assert table == [["00", "01"], ["02", "03"]]
+
+
+def test_parse_s_box_exec_without_bindings_still_reports_name_error():
+    code = """
+s_box = [[format(i, "02x")] for i in range(number_of_possible_symbols)]
+"""
+    with pytest.raises(ValueError, match="number_of_possible_symbols"):
+        parse_s_box_from_llm_output(code)
+
+
+def test_prompts_discourage_unbound_prompt_label_names():
+    system_prompt = create_system_prompt()
+    user_prompt = create_user_prompt(3, 3, 125)
+    assert "concrete numeric literals" in system_prompt
+    assert "predefined Python names" in system_prompt
+    assert "concrete numeric literals" in user_prompt
+    assert "number_of_possible_symbols" in user_prompt

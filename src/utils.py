@@ -103,7 +103,9 @@ def create_user_prompt(
 {metric_guidance}
 
 Return only Python 3 code that builds a variable named `s_box` as a list[list[str]]
-with exactly {num_unique_symbols} entries when flattened row-major."""
+with exactly {num_unique_symbols} entries when flattened row-major.
+Use concrete numeric literals (or locally assigned constants) for sizes; do not assume
+prompt labels such as number_of_possible_symbols are predefined Python names."""
 
 
 def get_llm_response_for_prompt(system_prompt: str, user_prompt: str, model: Any = "mistral") -> str:
@@ -164,10 +166,35 @@ def _table_from_ast(tree: ast.AST) -> list[list[str]] | None:
     return None
 
 
-def parse_s_box_from_llm_output(text: str) -> list[list[str]]:
+def _prompt_exec_bindings(
+    *,
+    input_length: int | None = None,
+    output_length: int | None = None,
+    num_unique_symbols: int | None = None,
+) -> dict[str, int]:
+    """Map known prompt dimensions onto the label names shown to the model."""
+    bindings: dict[str, int] = {}
+    if input_length is not None:
+        bindings["number_of_characters_in_input"] = input_length
+    if output_length is not None:
+        bindings["number_of_characters_in_output"] = output_length
+    if num_unique_symbols is not None:
+        bindings["number_of_possible_symbols"] = num_unique_symbols
+    return bindings
+
+
+def parse_s_box_from_llm_output(
+    text: str,
+    *,
+    input_length: int | None = None,
+    output_length: int | None = None,
+    num_unique_symbols: int | None = None,
+) -> list[list[str]]:
     """Extract a ``list[list[str]]`` S-box from model output (Python code or literal).
 
     Preferred contract (see ``data/system_prompt.txt``): Python that assigns ``s_box``.
+    When prompt dimensions are known, inject the corresponding prompt-label names into the
+    ``exec`` fallback namespace so procedural builders can reference them.
     Raises ``ValueError`` with a clear message when parsing fails.
     """
     if not text or not text.strip():
@@ -187,9 +214,18 @@ def parse_s_box_from_llm_output(text: str) -> list[list[str]]:
 
     # Last resort for research PoC: execute generated code in a tiny namespace and
     # read ``s_box`` (or call a zero-arg ``main`` / ``build_s_box`` / ``generate_s_box``).
-    namespace: dict[str, Any] = {}
+    # Use one shared mapping so list comprehensions / nested defs see prompt bindings
+    # (separate locals would run with class-body scoping and hide those names).
+    namespace: dict[str, Any] = {"__builtins__": __builtins__}
+    namespace.update(
+        _prompt_exec_bindings(
+            input_length=input_length,
+            output_length=output_length,
+            num_unique_symbols=num_unique_symbols,
+        )
+    )
     try:
-        exec(compile(code, "<llm_s_box>", "exec"), {"__builtins__": __builtins__}, namespace)
+        exec(compile(code, "<llm_s_box>", "exec"), namespace)
     except Exception as exc:  # noqa: BLE001 -- surface model/code failures clearly
         raise ValueError(f"Could not parse or execute LLM S-box output: {exc}") from exc
 
@@ -235,4 +271,9 @@ def get_s_box_for(
     output = get_llm_response_for_prompt(system_prompt=system_prompt, user_prompt=user_query, model=model_id)
     if not parse:
         return output
-    return parse_s_box_from_llm_output(output)
+    return parse_s_box_from_llm_output(
+        output,
+        input_length=input_length,
+        output_length=output_length,
+        num_unique_symbols=num_unique_symbols,
+    )

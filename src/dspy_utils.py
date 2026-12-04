@@ -88,23 +88,41 @@ def s_box_dspy_metric(example: Any, pred: Any, trace: Any = None) -> bool | floa
     * Otherwise: structural score only -- flattened size must match ``num_unique_symbols``
     """
     answer = getattr(pred, "answer", pred)
-    try:
-        table = parse_s_box_from_llm_output(str(answer))
-    except ValueError:
-        return False if trace is not None else 0.0
-
     question = getattr(example, "question", None) or getattr(example, "input_length", None)
+    n_in: int | None = None
+    n_out: int | None = None
+    n_sym: int | None = None
     if isinstance(question, str):
         try:
             n_in, n_out, n_sym = _parse_question_params(question)
         except ValueError:
-            n_in = int(getattr(example, "input_length", 8))
-            n_out = int(getattr(example, "output_length", 8))
-            n_sym = int(getattr(example, "num_unique_symbols", len(table) * len(table[0])))
-    else:
-        n_in = int(getattr(example, "input_length", 8))
-        n_out = int(getattr(example, "output_length", 8))
-        n_sym = int(getattr(example, "num_unique_symbols", len(table) * len(table[0])))
+            pass
+    if n_in is None:
+        raw_in = getattr(example, "input_length", None)
+        n_in = int(raw_in) if raw_in is not None else None
+    if n_out is None:
+        raw_out = getattr(example, "output_length", None)
+        n_out = int(raw_out) if raw_out is not None else None
+    if n_sym is None:
+        raw_sym = getattr(example, "num_unique_symbols", None)
+        n_sym = int(raw_sym) if raw_sym is not None else None
+
+    try:
+        table = parse_s_box_from_llm_output(
+            str(answer),
+            input_length=n_in,
+            output_length=n_out,
+            num_unique_symbols=n_sym,
+        )
+    except ValueError:
+        return False if trace is not None else 0.0
+
+    if n_in is None:
+        n_in = 8
+    if n_out is None:
+        n_out = 8
+    if n_sym is None:
+        n_sym = len(table) * len(table[0])
 
     raw_factors = getattr(example, "product_group_factors", None)
     factors = None
