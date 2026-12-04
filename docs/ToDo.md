@@ -18,14 +18,21 @@ analyzer packages.
   * [x] Make a 5x5x5 cube:
     * `PYTHONPATH=. uv run python src/agent-s-box.py --input-length 3 --output-length 3 --num-unique-symbols 125 --save-tsv logs/first-5x5x5.tsv`
   * [ ] Make a 5x5x7 cuboid
-    * TBD 
+    * `PYTHONPATH=. uv run python src/agent-s-box.py --input-length 3 --output-length 3 --num-unique-symbols 175 --save-tsv logs/first-5x5x7.tsv`
   * [ ] Make a 5x7x7 cuboid
-  * [ ] Make a 7x7x7 cuboid
+    * `PYTHONPATH=. uv run python src/agent-s-box.py --input-length 3 --output-length 3 --num-unique-symbols 245 --save-tsv logs/first-5x7x7.tsv`
   * [ ] Make a 5x5x11 cuboid
+    * `PYTHONPATH=. uv run python src/agent-s-box.py --input-length 3 --output-length 3 --num-unique-symbols 275 --save-tsv logs/first-5x5x11.tsv`
+  * [ ] Make a 7x7x7 cuboid
+    * `PYTHONPATH=. uv run python src/agent-s-box.py --input-length 3 --output-length 3 --num-unique-symbols 343 --save-tsv logs/first-7x7x7.tsv`
   * [ ] Make a 5x7x11 cuboid
+    * `PYTHONPATH=. uv run python src/agent-s-box.py --input-length 3 --output-length 3 --num-unique-symbols 385 --save-tsv logs/first-5x7x11.tsv`
   * [ ] Make a 5x11x11 cuboid
+    * `PYTHONPATH=. uv run python src/agent-s-box.py --input-length 3 --output-length 3 --num-unique-symbols 605 --save-tsv logs/first-5x11x11.tsv`
   * [ ] Make a 7x11x11 cuboid
+    * `PYTHONPATH=. uv run python src/agent-s-box.py --input-length 3 --output-length 3 --num-unique-symbols 847 --save-tsv logs/first-7x11x11.tsv`
   * [ ] Make a 11x11x11 cuboid
+    * `PYTHONPATH=. uv run python src/agent-s-box.py --input-length 3 --output-length 3 --num-unique-symbols 1331 --save-tsv logs/first-11x11x11.tsv`
 * Keep `evaluate_s_box` as the scoring owner; do not invent XOR results for non-`2**k` domains
 
 ## 2. Broader experiment coverage
