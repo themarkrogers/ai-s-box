@@ -17,12 +17,26 @@ analyzer packages.
   `n` in `5..11` and mixed products
   * [x] Make a 5x5x5 cube:
     * `PYTHONPATH=. uv run python src/agent-s-box.py --input-length 3 --output-length 3 --num-unique-symbols 125 --save-tsv logs/5x5x5.tsv`
+    * `PYTHONPATH=. uv run python scripts/verify_s_box_tsv.py logs/5x5x5.tsv`
   * [ ] Make a 5x5x7 cuboid
     * `PYTHONPATH=. uv run python src/agent-s-box.py --input-length 3 --output-length 3 --num-unique-symbols 175 --mixed-factors 5x5x7 --save-tsv logs/5x5x7.tsv`
+    * `PYTHONPATH=. uv run python scripts/verify_s_box_tsv.py logs/5x5x7.tsv`
+  * [ ] Make a 5x7x7 cuboid
+    * `PYTHONPATH=. uv run python src/agent-s-box.py --input-length 3 --output-length 3 --num-unique-symbols 245 --mixed-factors 5x7x7 --save-tsv logs/5x7x7.tsv`
+  * [ ] Make a 5x5x11 cuboid
+    * `PYTHONPATH=. uv run python src/agent-s-box.py --input-length 3 --output-length 3 --num-unique-symbols 275 --mixed-factors 5x5x11 --save-tsv logs/5x5x11.tsv`
   * [ ] Make a 7x7x7 cuboid
     * `PYTHONPATH=. uv run python src/agent-s-box.py --input-length 3 --output-length 3 --num-unique-symbols 343 --save-tsv logs/7x7x7.tsv`
+    * `PYTHONPATH=. uv run python scripts/verify_s_box_tsv.py logs/7x7x7.tsv`
+  * [ ] Make a 5x7x11 cuboid
+    * `PYTHONPATH=. uv run python src/agent-s-box.py --input-length 3 --output-length 3 --num-unique-symbols 385 --mixed-factors 5x7x11 --save-tsv logs/5x7x11.tsv`
+  * [ ] Make a 5x11x11 cuboid
+    * `PYTHONPATH=. uv run python src/agent-s-box.py --input-length 3 --output-length 3 --num-unique-symbols 605 --mixed-factors 5x11x11 --save-tsv logs/5x11x11.tsv`
+  * [ ] Make a 7x11x11 cuboid
+    * `PYTHONPATH=. uv run python src/agent-s-box.py --input-length 3 --output-length 3 --num-unique-symbols 847 --mixed-factors 7x11x11 --save-tsv logs/7x11x11.tsv`
   * [ ] Make a 11x11x11 cuboid
     * `PYTHONPATH=. uv run python src/agent-s-box.py --input-length 3 --output-length 3 --num-unique-symbols 1331 --save-tsv logs/11x11x11.tsv`
+    * `PYTHONPATH=. uv run python scripts/verify_s_box_tsv.py logs/11x11x11.tsv`
 * Keep `evaluate_s_box` as the scoring owner; do not invent XOR results for non-`2**k` domains
 
 ## 2. Broader experiment coverage
