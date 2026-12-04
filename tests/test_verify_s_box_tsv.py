@@ -29,11 +29,21 @@ def test_factors_from_path_reads_axbxc_token():
     assert verify.factors_from_path(Path("odd-name.tsv")) is None
 
 
-def test_verify_identity_cube_named_tsv(tmp_path: Path):
+def test_verify_identity_cube_named_tsv_fails_strength_by_default(tmp_path: Path, capsys):
     verify = _load_verify_module()
     path = tmp_path / "first-5x5x5.tsv"
     save_s_box_tsv(path, identity_cube_table(5))
-    assert verify.main([str(path)]) == 0
+    assert verify.main([str(path)]) == 1
+    err = capsys.readouterr().err
+    assert "FAIL" in err
+    assert "product-group strength" in err
+
+
+def test_verify_identity_cube_passes_scoreability_only(tmp_path: Path):
+    verify = _load_verify_module()
+    path = tmp_path / "first-5x5x5.tsv"
+    save_s_box_tsv(path, identity_cube_table(5))
+    assert verify.main([str(path), "--scoreability-only"]) == 0
 
 
 def test_verify_wrong_size_cube_fails(tmp_path: Path):
@@ -44,11 +54,18 @@ def test_verify_wrong_size_cube_fails(tmp_path: Path):
     assert verify.main([str(path)]) == 1
 
 
-def test_verify_mixed_with_explicit_factors(tmp_path: Path):
+def test_verify_mixed_identity_fails_strength_by_default(tmp_path: Path):
     verify = _load_verify_module()
     path = tmp_path / "candidate.tsv"
     save_s_box_tsv(path, identity_mixed_table((5, 5, 7)))
-    assert verify.main([str(path), "--factors", "5x5x7"]) == 0
+    assert verify.main([str(path), "--factors", "5x5x7"]) == 1
+
+
+def test_verify_mixed_identity_passes_scoreability_only(tmp_path: Path):
+    verify = _load_verify_module()
+    path = tmp_path / "candidate.tsv"
+    save_s_box_tsv(path, identity_mixed_table((5, 5, 7)))
+    assert verify.main([str(path), "--factors", "5x5x7", "--scoreability-only"]) == 0
 
 
 def test_verify_missing_file_fails(tmp_path: Path):

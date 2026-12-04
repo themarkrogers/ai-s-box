@@ -11,6 +11,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any
 
+from src.acceptance import acceptance_summary
 from src.evaluate_s_box import ProductGroupFactors, domain_size_for_factors, evaluate_s_box
 from src.primary_targets import PRIMARY_INPUT_LENGTH, PRIMARY_OUTPUT_LENGTH, hex_table_from_values
 
@@ -53,9 +54,16 @@ def identity_mixed_table(
 
 def summarize_mixed_metrics(factors: ProductGroupFactors, metrics: Mapping[str, Any]) -> dict[str, Any]:
     """Compact per-product row from an ``evaluate_s_box`` result dict."""
+    resolved = (int(factors[0]), int(factors[1]), int(factors[2]))
+    num_unique_symbols = domain_size_for_factors(resolved)
+    summary = acceptance_summary(
+        dict(metrics),
+        num_unique_symbols=num_unique_symbols,
+        product_group_factors=resolved,
+    )
     return {
-        "product_group_factors": tuple(factors),
-        "num_unique_symbols": domain_size_for_factors(factors),
+        "product_group_factors": resolved,
+        "num_unique_symbols": num_unique_symbols,
         "domain_size": metrics.get("domain_size"),
         "domain_consistency": metrics.get("domain_consistency"),
         "range_consistency": metrics.get("range_consistency"),
@@ -67,6 +75,9 @@ def summarize_mixed_metrics(factors: ProductGroupFactors, metrics: Mapping[str, 
         "product_group_embedding": metrics.get("product_group_embedding"),
         "max_modular_ddt_entry": metrics.get("max_modular_ddt_entry"),
         "max_character_sum_correlation": metrics.get("max_character_sum_correlation"),
+        "accepted": summary["accepted"],
+        "acceptance_branch": summary["branch"],
+        "acceptance_limits": summary["limits"],
     }
 
 

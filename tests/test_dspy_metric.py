@@ -64,7 +64,8 @@ def test_metric_cube_uses_product_group_fitness():
     shuffled_score = s_box_dspy_metric(identity_example, shuffled_pred, trace=None)
     assert shuffled_score > identity_score
     assert shuffled_score != 1.0
-    assert s_box_dspy_metric(identity_example, shuffled_pred, trace=()) is True
+    # Typical random permutations still fail shared cryptographic acceptance.
+    assert s_box_dspy_metric(identity_example, shuffled_pred, trace=()) is False
 
 
 def test_metric_mixed_product_uses_product_group_fitness_with_factors():

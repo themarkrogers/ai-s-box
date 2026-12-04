@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any
 
+from src.acceptance import acceptance_summary
 from src.evaluate_s_box import evaluate_s_box
 
 # Inclusive research range from architecture notes / PLAN-01.
@@ -52,9 +53,11 @@ def identity_cube_table(cube_edge: int, *, columns: int | None = None) -> list[l
 
 def summarize_target_metrics(cube_edge: int, metrics: Mapping[str, Any]) -> dict[str, Any]:
     """Compact per-``n`` row from an ``evaluate_s_box`` result dict (no invented XOR scores)."""
+    num_unique_symbols = domain_size_for_edge(cube_edge)
+    summary = acceptance_summary(dict(metrics), num_unique_symbols=num_unique_symbols)
     return {
         "cube_edge": cube_edge,
-        "num_unique_symbols": domain_size_for_edge(cube_edge),
+        "num_unique_symbols": num_unique_symbols,
         "domain_size": metrics.get("domain_size"),
         "domain_consistency": metrics.get("domain_consistency"),
         "range_consistency": metrics.get("range_consistency"),
@@ -65,6 +68,9 @@ def summarize_target_metrics(cube_edge: int, metrics: Mapping[str, Any]) -> dict
         "product_group_embedding": metrics.get("product_group_embedding"),
         "max_modular_ddt_entry": metrics.get("max_modular_ddt_entry"),
         "max_character_sum_correlation": metrics.get("max_character_sum_correlation"),
+        "accepted": summary["accepted"],
+        "acceptance_branch": summary["branch"],
+        "acceptance_limits": summary["limits"],
     }
 
 

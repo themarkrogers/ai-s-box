@@ -8,6 +8,7 @@ classical XOR metrics on `2**k` domains and product-group modular / character-su
 | Path                                | Role                                                                     |
 |-------------------------------------|--------------------------------------------------------------------------|
 | `src/evaluate_s_box.py`             | Authoritative S-box scoring (XOR DDT / WHT, modular DDT, character sums) |
+| `src/acceptance.py`                 | Shared cryptographic acceptance limits over evaluator metrics            |
 | `src/utils.py`                      | Prompts, TSV loading, Ollama helper, LLM output parse                    |
 | `src/dspy_utils.py`                 | DSPy signature/module, metric adapter, BootstrapFewShot                  |
 | `src/primary_targets.py`            | Primary `n**3` params (`n` in `5..11`) and evaluation-only reports       |
@@ -48,6 +49,8 @@ belong in `evaluate_s_box`.
 
 * Keep cryptographic scoring in `src/evaluate_s_box.py`. Callers should consume its result dict rather than
   reimplementing DDT / WHT / modular DDT / character sums.
+* Keep cryptographic acceptance / strength cutoffs in `src/acceptance.py`. Callers should use those helpers rather than
+  inventing parallel pass/fail bounds.
 * Keep research-target parameter mapping and multi-target report shape in `primary_targets` / `mixed_targets`. Do not
   move scoring formulas into those helpers.
 * Keep LLM prompt text and known-example loading in `data/` plus `src/utils.py` (or DSPy modules that deliberately
@@ -60,6 +63,7 @@ belong in `evaluate_s_box`.
 * Locked dependencies: `uv.lock` (edit `pyproject.toml`, then sync)
 * Known reference S-boxes and the LLM system prompt template: `data/`
 * Evaluation metric keys and semantics: return value of `evaluate_s_box()`
+* Cryptographic acceptance / strength policy: `src/acceptance.py`
 * Research target dimensions and component ownership: `docs/architecture/README.md`
 * Human-oriented metric math: `docs/explanation/s-box-metrics.md`
 
@@ -74,8 +78,10 @@ belong in `evaluate_s_box`.
 * Product-group metrics use `(Z/aZ) x (Z/bZ) x (Z/cZ)` with embedding `integer_index_base_n_le`. Equal-edge cubes may be
   inferred from `domain_size == n**3`; unequal mixed products require explicit `product_group_factors`. Activation also
   needs `num_unique_symbols == domain_size` and outputs in range.
-* For Cubigma-facing ranking, prefer `max_modular_ddt_entry` / `max_character_sum_correlation` even when `n = 8` also
- fills XOR keys (`512 = 2**9`).
+* For Cubigma-facing ranking and acceptance, prefer `max_modular_ddt_entry` /
+  `max_character_sum_correlation` even when `n = 8` also fills XOR keys (`512 = 2**9`).
+* Strength cutoffs are owned by `src/acceptance.py` (not by `evaluate_s_box`). Generation, verify, and DSPy
+  boolean pass/fail must share those helpers.
 * Reference TSVs are under `data/` (resolved from repo root via `src/utils.py`).
 * LLM output contract: Python that assigns `s_box: list[list[str]]` (see `data/system_prompt.txt`).
 * Secrets live in `.env` (`OPEN_AI_API_KEY`). Never commit `.env`.

@@ -66,6 +66,8 @@ def test_summarize_mixed_metrics_preserves_none_xor_and_cube_edge():
     assert row["cube_edge"] is None
     assert row["evaluated_product_group_factors"] == (5, 5, 6)
     assert row["max_modular_ddt_entry"] == 150
+    assert row["accepted"] is False
+    assert row["acceptance_branch"] == "product_group"
 
 
 def test_evaluate_mixed_targets_identity_default_bonus():
@@ -84,6 +86,8 @@ def test_evaluate_mixed_targets_identity_default_bonus():
     assert row["max_linear_correlation"] is None
     assert row["candidate_rows"] == 5
     assert row["candidate_cols"] == 30
+    assert row["accepted"] is False
+    assert row["acceptance_branch"] == "product_group"
 
 
 def test_evaluate_mixed_targets_accepts_custom_table():

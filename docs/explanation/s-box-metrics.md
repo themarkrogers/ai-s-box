@@ -96,9 +96,25 @@ where `⊕` / `⊖` are componentwise add / subtract mod each factor. `max_modul
 over all nonzero `δ` and all `Δ`.
 
 An identity permutation on the whole domain yields the worst-case peak equal to `domain_size` (every nonzero `δ`
-produces a single output difference with full multiplicity). Stronger tables drive this peak down. Exact "strong enough"
-thresholds for research sizes are not fixed in this repository; DSPy fitness uses loose domain-scaled bounds for
-optimization only.
+produces a single output difference with full multiplicity). Stronger tables drive this peak down.
+
+## Acceptance policy (research PoC)
+
+Shared cryptographic cutoffs live in `src/acceptance.py` (not in the evaluator). Callers treat a candidate as accepted
+when scoreable metrics meet these limits. This is a research gate, not a Cubigma security proof.
+
+**Product-group** (when `max_modular_ddt_entry` / `max_character_sum_correlation` are present), factors `(a, b, c)`,
+`N = a * b * c`:
+
+* `max_modular_ddt_entry <= max(4, max(a, b, c))`
+* `max_character_sum_correlation <= 3.0 / sqrt(N)`
+
+**XOR** (when product-group keys are absent and `max_ddt_entry` is present with `domain_consistency`):
+
+* `max_ddt_entry <= 4`
+
+Product-group wins whenever those keys are populated, including dual-path cubes such as `512 = 8**3 = 2**9`. DSPy
+boolean pass/fail uses the same helpers; float fitness remains a continuous ranking signal.
 
 ## Character-sum correlation (product group)
 
@@ -123,20 +139,22 @@ Identity maps again peak at `1.0`. Lower peaks indicate weaker linear structure 
 ## Worked comparisons
 
 AES forward table (`8`, `8`, `256`): XOR path only -- `max_ddt_entry == 4`, product-group inactive (`256` is not a
-perfect cube).
+perfect cube). Acceptance: **accept** (`max_ddt_entry <= 4`).
 
 Identity on `n = 5` (`3`, `3`, `125`): XOR skipped; product-group active with `product_group_factors=(5,5,5)`,
-`max_modular_ddt_entry == 125`, `max_character_sum_correlation == 1.0`.
+`max_modular_ddt_entry == 125`, `max_character_sum_correlation == 1.0`. Limits are modular `<= 5` and character-sum
+`<= 3/sqrt(125) ≈ 0.268`. Acceptance: **reject** (identity-class peaks).
 
 Identity on mixed `5x5x6` with explicit factors: XOR skipped; `cube_edge is None`; `max_modular_ddt_entry == 150`,
-`max_character_sum_correlation == 1.0`.
+`max_character_sum_correlation == 1.0`. Acceptance: **reject**.
 
 Without `product_group_factors`, the same domain-`150` table leaves product-group keys `None`.
 
 ## Related material
 
 * Metric ownership and research targets: [Architecture](../architecture/README.md)
-* Implementation: `src/evaluate_s_box.py`
+* Metric formulas: `src/evaluate_s_box.py`
+* Acceptance / strength policy: `src/acceptance.py`
 * Primary / mixed helpers: `src/primary_targets.py`, `src/mixed_targets.py`
 * Classical background: [S-box](https://en.wikipedia.org/wiki/S-box),
   [Rijndael S-box](https://en.wikipedia.org/wiki/Rijndael_S-box)

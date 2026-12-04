@@ -44,17 +44,17 @@ not as a required runtime dependency.
 Genetic-algorithm style search is a mature practical path for optimizing differential and linear
 criteria on bit-oriented S-boxes. Strong fit when fitness can be DDT / LAT based. For this project's
 `n**3` and mixed product targets, a GA can already use `max_modular_ddt_entry` /
-`max_character_sum_correlation` as fitness once wired; acceptance thresholds for "strong" remain
-experiment-owned rather than hard-coded cryptographic criteria. Adoption cost: new generator
-package, fitness wiring into (or beside) `evaluate_s_box`, and experiment tracking.
+`max_character_sum_correlation` as fitness once wired; shared acceptance cutoffs live in
+`src/acceptance.py` for CLI / verify / DSPy alignment. Adoption cost: new generator package,
+fitness wiring into (or beside) `evaluate_s_box`, and experiment tracking.
 
 ## Why they are not the PoC runtime yet
 
 * The stated PoC strategy is LLM / DSPy for uncommon alphabets.
 * Pulling Sage, GA frameworks, or analyzers into core dependencies would expand scope without
   changing the evaluator ownership model.
-* Absolute cryptographic acceptance thresholds for product-group sizes are still unresolved; DSPy
-  uses loose optimization bounds only.
+* Shared acceptance thresholds now live in `src/acceptance.py`; non-LLM generators should reuse them
+  rather than inventing parallel cutoffs.
 
 Prefer documenting and roadmapping these options, then opening a focused follow-on ticket when a
 baseline comparison or constructive generator is ready.

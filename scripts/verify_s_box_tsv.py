@@ -8,6 +8,7 @@ import re
 import sys
 from pathlib import Path
 
+from src.acceptance import acceptance_summary, strength_rejection
 from src.evaluate_s_box import ProductGroupFactors, evaluate_s_box
 from src.mixed_targets import format_factors, parse_factors_arg, prompt_params_for_factors
 from src.utils import load_s_box_tsv, require_requested_table_size, scoreability_rejection
@@ -36,6 +37,14 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Explicit product factors as AxBxC or A,B,C (overrides filename parse)",
     )
+    parser.add_argument(
+        "--scoreability-only",
+        action="store_true",
+        help=(
+            "Skip cryptographic strength acceptance; PASS when the table is scoreable "
+            "for the resolved product factors (useful for weak baseline / debug checks)"
+        ),
+    )
     return parser
 
 
@@ -63,7 +72,7 @@ def resolve_factors(
     )
 
 
-def verify_tsv(path: Path, *, factors_arg: str | None) -> int:
+def verify_tsv(path: Path, *, factors_arg: str | None, scoreability_only: bool) -> int:
     """Verify one TSV; return 0 on success, 1 on failure."""
     try:
         factors = resolve_factors(path, factors_arg=factors_arg)
@@ -84,15 +93,30 @@ def verify_tsv(path: Path, *, factors_arg: str | None) -> int:
         )
         if rejection is not None:
             raise ValueError(rejection)
+        if not scoreability_only:
+            strength = strength_rejection(
+                metrics,
+                num_unique_symbols=num_unique_symbols,
+                product_group_factors=factors,
+            )
+            if strength is not None:
+                raise ValueError(strength)
     except Exception as exc:  # noqa: BLE001 -- operator-facing verify errors
         print(f"FAIL {path}: {exc}", file=sys.stderr)
         return 1
 
+    summary = acceptance_summary(
+        metrics,
+        num_unique_symbols=num_unique_symbols,
+        product_group_factors=factors,
+    )
     print(f"PASS {path}")
     print(f"factors: {format_factors(factors)}")
     print(f"domain_size: {num_unique_symbols}")
     print("candidate_rows:", len(table))
     print("candidate_cols:", len(table[0]) if table else 0)
+    print(f"accepted: {summary['accepted']}")
+    print(f"acceptance_limits: {json.dumps(summary['limits'])}")
     print("metrics:")
     print(json.dumps(metrics, indent=2))
     return 0
@@ -102,7 +126,14 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     exit_code = 0
     for path in args.paths:
-        if verify_tsv(path, factors_arg=args.factors) != 0:
+        if (
+            verify_tsv(
+                path,
+                factors_arg=args.factors,
+                scoreability_only=args.scoreability_only,
+            )
+            != 0
+        ):
             exit_code = 1
     return exit_code
 

@@ -61,6 +61,8 @@ def test_summarize_target_metrics_preserves_none_xor_keys():
     assert row["max_linear_correlation"] is None
     assert row["max_modular_ddt_entry"] == 125
     assert row["evaluated_cube_edge"] == 5
+    assert row["accepted"] is False
+    assert row["acceptance_branch"] == "product_group"
 
 
 def test_evaluate_primary_targets_identity_sweep_reports_product_group():
@@ -77,6 +79,8 @@ def test_evaluate_primary_targets_identity_sweep_reports_product_group():
         # Prompt convention keeps input_length=3, so XOR path does not apply to these domains.
         assert row["max_ddt_entry"] is None
         assert row["max_linear_correlation"] is None
+        assert row["accepted"] is False
+        assert row["acceptance_branch"] == "product_group"
 
 
 def test_evaluate_primary_targets_accepts_custom_tables():

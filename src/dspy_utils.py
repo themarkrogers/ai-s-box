@@ -16,6 +16,7 @@ from typing import Any
 import dspy
 from dspy.teleprompt import BootstrapFewShot
 
+from src.acceptance import strength_rejection
 from src.evaluate_s_box import evaluate_s_box
 from src.utils import DATA_DIR, load_s_box_tsv, parse_s_box_from_llm_output
 
@@ -56,12 +57,13 @@ def _product_group_fitness(
     *,
     flat_size: int,
     n_sym: int,
+    product_group_factors: tuple[int, int, int] | None = None,
 ) -> tuple[float, bool]:
     """PoC fitness from product-group keys (lower modular DDT / character-sum is better).
 
-    Mirrors the XOR float shape ``1/(1+ddt)`` plus a correlation term. Bootstrap pass uses
-    domain-scaled bounds so absolute DDT peaks remain meaningful across cube sizes. These
-    thresholds are for DSPy optimization only -- not cryptographic acceptance criteria.
+    Mirrors the XOR float shape ``1/(1+ddt)`` plus a correlation term for ranking. Boolean
+    pass/fail uses the shared cryptographic acceptance helpers (trace mode means accepted,
+    not merely better than identity).
     """
     structure_ok = flat_size == n_sym
     modular = float(metrics["max_modular_ddt_entry"])
@@ -70,10 +72,12 @@ def _product_group_fitness(
     score += 0.5 * (1.0 - corr)
     if structure_ok:
         score += 0.25
-    # Loose analog of XOR ``max_ddt_entry <= 16`` on domain 256 (~domain/16), floored at 4.
-    modular_pass = modular <= max(4, flat_size // 16)
-    corr_pass = corr <= 0.5
-    passed = bool(structure_ok and modular_pass and corr_pass)
+    rejection = strength_rejection(
+        metrics,
+        num_unique_symbols=n_sym,
+        product_group_factors=product_group_factors,
+    )
+    passed = bool(structure_ok and rejection is None)
     return score, passed
 
 
@@ -82,9 +86,10 @@ def s_box_dspy_metric(example: Any, pred: Any, trace: Any = None) -> bool | floa
 
     Fitness policy:
     * Parse failure -> fail / 0.0
-    * When XOR DDT is available: prefer domain consistency and lower ``max_ddt_entry``
-    * When product-group keys are present (cube alphabets): use modular DDT / character-sum
-      fitness (structure may still gate); do not invent XOR scores
+    * When product-group keys are present: modular / character-sum float ranking; boolean
+      pass uses shared acceptance (product-group preferred over XOR when both exist)
+    * When only XOR DDT is available: prefer domain consistency and lower ``max_ddt_entry``;
+      boolean pass uses shared XOR acceptance
     * Otherwise: structural score only -- flattened size must match ``num_unique_symbols``
     """
     answer = getattr(pred, "answer", pred)
@@ -138,16 +143,26 @@ def s_box_dspy_metric(example: Any, pred: Any, trace: Any = None) -> bool | floa
     )
 
     flat_size = metrics["domain_size"]
-    if metrics["max_ddt_entry"] is not None:
+    if metrics["max_modular_ddt_entry"] is not None:
+        score, passed = _product_group_fitness(
+            metrics,
+            flat_size=flat_size,
+            n_sym=n_sym,
+            product_group_factors=factors,
+        )
+    elif metrics["max_ddt_entry"] is not None:
         # Smaller differential uniformity is better; AES reference is 4.
         score = 1.0 / (1.0 + float(metrics["max_ddt_entry"]))
         if metrics["domain_consistency"]:
             score += 0.5
         if metrics["range_consistency"]:
             score += 0.25
-        passed = bool(metrics["domain_consistency"] and metrics["max_ddt_entry"] <= 16)
-    elif metrics["max_modular_ddt_entry"] is not None:
-        score, passed = _product_group_fitness(metrics, flat_size=flat_size, n_sym=n_sym)
+        rejection = strength_rejection(
+            metrics,
+            num_unique_symbols=n_sym,
+            product_group_factors=factors,
+        )
+        passed = bool(metrics["domain_consistency"] and rejection is None)
     else:
         # Neither XOR nor product-group strength path: structural match only.
         score = 1.0 if flat_size == n_sym else 0.0

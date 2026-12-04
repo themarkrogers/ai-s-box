@@ -13,6 +13,9 @@ import numpy as np
 import ollama
 from dotenv import load_dotenv
 
+from src.acceptance import product_group_acceptance_limits, strength_rejection, xor_acceptance_limits
+from src.evaluate_s_box import evaluate_s_box
+
 # Bound runaway model builders (nested 343^3 loops, accidental ``while True``, etc.).
 _LLM_EXEC_TIMEOUT_S = 20.0
 
@@ -70,24 +73,20 @@ def _is_perfect_cube(value: int) -> bool:
     return edge >= 2 and edge**3 == value
 
 
-def _is_power_of_two(value: int) -> bool:
-    return value > 0 and (value & (value - 1)) == 0
-
-
 def expects_product_group_metrics(
     num_unique_symbols: int,
     *,
     product_group_factors: tuple[int, int, int] | None = None,
 ) -> bool:
-    """True when prompt / CLI acceptance should require product-group score keys.
+    """True when prompt / CLI scoreability should require product-group score keys.
 
-    Explicit mixed factors always prefer the product-group path. Equal-edge cubes that
-    are not also a power of two do as well. Dual-path sizes such as 512 stay on the
-    XOR-first path to match DSPy fitness and historical prompt wording.
+    Explicit mixed factors always prefer the product-group path. Equal-edge cubes
+    (including dual-path ``512 = 8**3 = 2**9``) do as well so Cubigma-facing prompts,
+    scoreability, and strength acceptance stay aligned on product-group keys.
     """
     if product_group_factors is not None:
         return True
-    return _is_perfect_cube(num_unique_symbols) and not _is_power_of_two(num_unique_symbols)
+    return _is_perfect_cube(num_unique_symbols)
 
 
 def scoreability_rejection(
@@ -122,29 +121,36 @@ def create_user_prompt(
     *,
     product_group_factors: tuple[int, int, int] | None = None,
 ) -> str:
-    # Product-group guidance when XOR does not also apply. Dual-path sizes such as
-    # 512 stay on power-of-two wording to match the XOR-first fitness branch.
+    # Product-group guidance for explicit factors and equal-edge cubes (including 512).
     if product_group_factors is not None:
         a, b, c = product_group_factors
+        max_modular, max_corr = product_group_acceptance_limits((a, b, c))
         metric_guidance = (
             "Prefer low modular differential peaks and low character-sum correlation "
             f"for this product alphabet with factors {a}x{b}x{c}; "
+            f"target max_modular_ddt_entry <= {max_modular} and "
+            f"max_character_sum_correlation <= {max_corr:.6g}; "
             "do not target XOR DDT / Walsh-Hadamard."
         )
         factor_line = f"\n* product_group_factors: {a},{b},{c}"
     elif expects_product_group_metrics(num_unique_symbols):
         edge = round(num_unique_symbols ** (1.0 / 3.0))
+        max_modular, max_corr = product_group_acceptance_limits((edge, edge, edge))
         metric_guidance = (
             "Prefer low modular differential peaks and low character-sum correlation "
             "for this cube alphabet; do not target XOR DDT / Walsh-Hadamard. "
+            f"Target max_modular_ddt_entry <= {max_modular} and "
+            f"max_character_sum_correlation <= {max_corr:.6g}. "
             f"Use cube edge {edge} (since {edge}**3 == {num_unique_symbols}); a convenient "
             f"table shape is {edge} rows of {edge * edge} hex tokens (or any rectangular "
             f"layout whose flattened length is exactly {num_unique_symbols})."
         )
         factor_line = ""
     else:
+        ddt_limit = xor_acceptance_limits()
         metric_guidance = (
-            "Prefer strong XOR differential uniformity and low linear correlation when the alphabet is a power of two."
+            "Prefer strong XOR differential uniformity and low linear correlation when "
+            f"the alphabet is a power of two; target max_ddt_entry <= {ddt_limit}."
         )
         factor_line = ""
     return f"""Can you create a cryptographic s-box that fit these parameters?
@@ -476,8 +482,9 @@ def get_s_box_for(
     When ``parse`` is True (default), return a ``list[list[str]]`` or raise ``ValueError``.
     When ``parse`` is False, return the raw model text from a single call.
     ``enforce_size`` is forwarded to ``parse_s_box_from_llm_output`` (ignored when ``parse``
-    is False). When parsing, retry up to ``attempts`` times on parse/exec failure (flaky
-    model builders are common for larger cubes such as 343).
+    is False). When parsing, retry up to ``attempts`` times on parse/exec failure, wrong
+    size, missing scoreability, or strength rejection (flaky model builders are common for
+    larger cubes such as 343).
     """
     if attempts < 1:
         raise ValueError(f"attempts must be >= 1; got {attempts}")
@@ -514,6 +521,25 @@ def get_s_box_for(
             require_requested_table_size(table, num_unique_symbols)
         except ValueError as exc:
             last_error = exc
+            continue
+        metrics = evaluate_s_box(
+            s_box=table,
+            num_input_length=input_length,
+            num_output_length=output_length,
+            num_unique_symbols=num_unique_symbols,
+            product_group_factors=product_group_factors,
+        )
+        rejection = scoreability_rejection(
+            metrics,
+            num_unique_symbols=num_unique_symbols,
+            product_group_factors=product_group_factors,
+        ) or strength_rejection(
+            metrics,
+            num_unique_symbols=num_unique_symbols,
+            product_group_factors=product_group_factors,
+        )
+        if rejection is not None:
+            last_error = ValueError(rejection)
             continue
         return table
     if not enforce_size and last_table is not None:

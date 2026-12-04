@@ -24,7 +24,7 @@ def _load_agent_module():
     return module
 
 
-def test_single_target_save_tsv_from_raw_response(tmp_path: Path):
+def test_single_target_save_tsv_from_raw_response_rejects_weak_identity(tmp_path: Path, capsys):
     agent = _load_agent_module()
     table = identity_cube_table(5)
     raw_path = tmp_path / "response.txt"
@@ -45,7 +45,7 @@ def test_single_target_save_tsv_from_raw_response(tmp_path: Path):
             "125",
         ]
     )
-    assert exit_code == 0
+    assert exit_code == 1
     assert out_path.is_file()
 
     reloaded = load_s_box_tsv(out_path)
@@ -65,6 +65,8 @@ def test_single_target_save_tsv_from_raw_response(tmp_path: Path):
     assert metrics["max_character_sum_correlation"] is not None
     assert metrics["max_ddt_entry"] is None
     assert metrics["max_linear_correlation"] is None
+    err = capsys.readouterr().err
+    assert "product-group strength" in err
 
 
 def test_raw_response_exec_uses_prompt_bindings(tmp_path: Path):
@@ -91,7 +93,8 @@ def test_raw_response_exec_uses_prompt_bindings(tmp_path: Path):
             "125",
         ]
     )
-    assert exit_code == 0
+    # Identity-class sequential table is scoreable but fails strength; TSV still saved.
+    assert exit_code == 1
     assert out_path.is_file()
     reloaded = load_s_box_tsv(out_path)
     flat = [cell for row in reloaded for cell in row]
@@ -177,7 +180,7 @@ def test_unscoreable_full_size_raw_response_saves_tsv_then_rejects(tmp_path: Pat
     assert load_s_box_tsv(out_path) == table
 
 
-def test_single_target_mixed_factors_scores_identity_5x5x7(tmp_path: Path):
+def test_single_target_mixed_factors_rejects_weak_identity_5x5x7(tmp_path: Path, capsys):
     agent = _load_agent_module()
     factors = (5, 5, 7)
     table = identity_mixed_table(factors)
@@ -201,7 +204,7 @@ def test_single_target_mixed_factors_scores_identity_5x5x7(tmp_path: Path):
             "5x5x7",
         ]
     )
-    assert exit_code == 0
+    assert exit_code == 1
     assert out_path.is_file()
     reloaded = load_s_box_tsv(out_path)
     assert reloaded == table
@@ -218,6 +221,28 @@ def test_single_target_mixed_factors_scores_identity_5x5x7(tmp_path: Path):
     assert metrics["max_modular_ddt_entry"] is not None
     assert metrics["max_character_sum_correlation"] is not None
     assert metrics["max_ddt_entry"] is None
+    assert "product-group strength" in capsys.readouterr().err
+
+
+def test_single_target_rijndael_raw_response_accepted(tmp_path: Path):
+    agent = _load_agent_module()
+    table = load_s_box_tsv(REPO_ROOT / "data" / "rijndael-forward.tsv")
+    raw_path = tmp_path / "rijndael.txt"
+    raw_path.write_text(f"s_box = {table!r}\n", encoding="utf-8")
+
+    exit_code = agent.main(
+        [
+            "--raw-response",
+            str(raw_path),
+            "--input-length",
+            "8",
+            "--output-length",
+            "8",
+            "--num-unique-symbols",
+            "256",
+        ]
+    )
+    assert exit_code == 0
 
 
 def test_single_target_mixed_factors_undersized_saves_then_rejects(tmp_path: Path):

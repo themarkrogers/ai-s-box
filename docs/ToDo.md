@@ -13,8 +13,10 @@ analyzer packages.
 
 ## 1. Acceptance thresholds for product-group sizes
 
-* Choose cryptographic (not just optimizer) cutoffs for `max_modular_ddt_entry` / `max_character_sum_correlation` across
-  `n` in `5..11` and mixed products
+* Cryptographic cutoffs for `max_modular_ddt_entry` / `max_character_sum_correlation` (and XOR `max_ddt_entry`) are
+  defined in `src/acceptance.py` and documented in [s-box-metrics.md](explanation/s-box-metrics.md). Keep generation,
+  verify, and DSPy pass/fail on those helpers; do not reintroduce optimizer-only bounds as acceptance.
+* Operator generation checklist (still useful after the policy exists):
   * [x] Make a 5x5x5 cube:
     * `PYTHONPATH=. uv run python src/agent-s-box.py --input-length 3 --output-length 3 --num-unique-symbols 125 --save-tsv logs/5x5x5.tsv`
     * `PYTHONPATH=. uv run python scripts/verify_s_box_tsv.py logs/5x5x5.tsv`

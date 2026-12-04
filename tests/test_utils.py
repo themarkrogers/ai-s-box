@@ -148,6 +148,53 @@ def test_cube_user_prompt_names_edge_and_layout():
     assert "cube edge 7" in user_prompt
     assert "7 rows of 49" in user_prompt
     assert "numpy.timedelta64" in user_prompt
+    assert "max_modular_ddt_entry <= 7" in user_prompt
+    assert "max_character_sum_correlation <=" in user_prompt
+
+
+def test_product_user_prompt_includes_acceptance_limits():
+    user_prompt = create_user_prompt(3, 3, 125)
+    assert "max_modular_ddt_entry <= 5" in user_prompt
+    assert "max_character_sum_correlation <=" in user_prompt
+
+
+def test_xor_user_prompt_includes_ddt_limit():
+    user_prompt = create_user_prompt(8, 8, 256)
+    assert "max_ddt_entry <= 4" in user_prompt
+
+
+def test_get_s_box_for_retries_when_strength_fails(monkeypatch: pytest.MonkeyPatch):
+    import src.utils as utils_mod
+
+    strong = load_s_box_tsv(REPO_ROOT / "data" / "rijndael-forward.tsv")
+    # Identity on 256 is size-valid but fails XOR strength; second reply is Rijndael.
+    identity_bytes = [[f"{i:02x}" for i in range(j, j + 16)] for j in range(0, 256, 16)]
+    replies = [
+        f"s_box = {identity_bytes!r}",
+        f"s_box = {strong!r}",
+    ]
+
+    def fake_llm(*, system_prompt, user_prompt, model):
+        del system_prompt, user_prompt, model
+        return replies.pop(0)
+
+    monkeypatch.setattr(utils_mod, "get_llm_response_for_prompt", fake_llm)
+    table = utils_mod.get_s_box_for(8, 8, 256, attempts=3)
+    assert table == strong
+
+
+def test_get_s_box_for_raises_when_all_attempts_weak(monkeypatch: pytest.MonkeyPatch):
+    import src.utils as utils_mod
+
+    identity_bytes = [[f"{i:02x}" for i in range(j, j + 16)] for j in range(0, 256, 16)]
+
+    def fake_llm(*, system_prompt, user_prompt, model):
+        del system_prompt, user_prompt, model
+        return f"s_box = {identity_bytes!r}"
+
+    monkeypatch.setattr(utils_mod, "get_llm_response_for_prompt", fake_llm)
+    with pytest.raises(ValueError, match="XOR strength"):
+        utils_mod.get_s_box_for(8, 8, 256, attempts=2)
 
 
 def test_parse_s_box_exec_injects_numpy_array_helper():

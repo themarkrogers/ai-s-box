@@ -32,6 +32,7 @@ flowchart LR
 | Component                                              | Responsibility                                                                                                                                                                                                       |
 |--------------------------------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `src/evaluate_s_box.py`                                | Flatten a 2D symbol table; score XOR DDT / WHT on `2**k` domains and product-group modular / character-sum metrics on `(Z/aZ) x (Z/bZ) x (Z/cZ)` (equal-edge cubes or explicit mixed factors); return a metrics dict |
+| `src/acceptance.py`                                    | Shared cryptographic acceptance limits over an `evaluate_s_box` result dict (product-group and XOR branches); used by CLI, verify, generation retries, and DSPy pass/fail                                            |
 | `src/utils.py` + `data/`                               | Build prompts from the system template and known S-boxes; parse LLM Python/`s_box` output; call Ollama                                                                                                               |
 | `src/dspy_utils.py` + `notebooks/generate_s_box.ipynb` | DSPy module / BootstrapFewShot with a metric adapter over `evaluate_s_box`                                                                                                                                           |
 | `src/primary_targets.py`                               | Primary `n**3` parameter mapping (`3,3,n**3` for `n` in `5..11`) and evaluation-only multi-target report helpers                                                                                                     |
@@ -99,6 +100,7 @@ Helpers and the `--bonus-mixed` CLI path live in `src/mixed_targets.py`. Broader
 
 * Reference tables and prompt template: `data/`
 * Metric definitions: `src/evaluate_s_box.py`
+* Cryptographic acceptance / strength policy: `src/acceptance.py`
 * Metric mathematics (explanation): [s-box-metrics.md](../explanation/s-box-metrics.md)
 * Dependencies: `pyproject.toml` / `uv.lock`
 

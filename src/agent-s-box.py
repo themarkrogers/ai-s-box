@@ -13,6 +13,7 @@ import json
 import sys
 from pathlib import Path
 
+from src.acceptance import acceptance_summary, strength_rejection
 from src.evaluate_s_box import evaluate_s_box
 from src.mixed_targets import (
     DEFAULT_BONUS_FACTORS,
@@ -62,7 +63,7 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="PATH",
         help=(
             "After a single-target candidate parses as list[list[str]], write the table "
-            "as TSV to PATH even if size or scoreability checks later fail "
+            "as TSV to PATH even if size, scoreability, or strength checks later fail "
             "(round-trips with load_s_box_tsv)"
         ),
     )
@@ -100,10 +101,20 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _print_metric_notes(metrics: dict) -> None:
+def _print_metric_notes(metrics: dict, *, num_unique_symbols: int, factors=None) -> None:
+    summary = acceptance_summary(
+        metrics,
+        num_unique_symbols=num_unique_symbols,
+        product_group_factors=factors,
+    )
+    print(
+        f"note: acceptance accepted={summary['accepted']} branch={summary['branch']} "
+        f"limits={summary['limits']}",
+        file=sys.stderr,
+    )
     if metrics["max_modular_ddt_entry"] is not None:
-        factors = metrics.get("product_group_factors")
-        factors_note = f", product_group_factors={factors}" if factors is not None else ""
+        pg_factors = metrics.get("product_group_factors")
+        factors_note = f", product_group_factors={pg_factors}" if pg_factors is not None else ""
         print(
             "note: product-group strength metrics present "
             f"(cube_edge={metrics['cube_edge']}{factors_note}, "
@@ -211,16 +222,23 @@ def _run_single_target(args: argparse.Namespace) -> int:
         metrics,
         num_unique_symbols=args.num_unique_symbols,
         product_group_factors=factors,
+    ) or strength_rejection(
+        metrics,
+        num_unique_symbols=args.num_unique_symbols,
+        product_group_factors=factors,
     )
-    if rejection is not None:
-        print(f"error: {rejection}", file=sys.stderr)
-        return 1
-
     print("candidate_rows:", len(candidate))
     print("candidate_cols:", len(candidate[0]) if candidate else 0)
     print("metrics:")
     print(json.dumps(metrics, indent=2))
-    _print_metric_notes(metrics)
+    _print_metric_notes(
+        metrics,
+        num_unique_symbols=args.num_unique_symbols,
+        factors=factors,
+    )
+    if rejection is not None:
+        print(f"error: {rejection}", file=sys.stderr)
+        return 1
     return 0
 
 
@@ -262,10 +280,13 @@ def _run_primary_targets(args: argparse.Namespace) -> int:
     print("primary_targets_report:")
     print(json.dumps(report, indent=2))
     populated = sum(1 for row in report if row["max_modular_ddt_entry"] is not None)
+    accepted = sum(1 for row in report if row.get("accepted"))
     print(
         f"note: scored {len(report)} primary edges "
         f"({PRIMARY_CUBE_EDGES[0]}..{PRIMARY_CUBE_EDGES[-1]}); "
-        f"product-group metrics populated for {populated}/{len(report)}.",
+        f"product-group metrics populated for {populated}/{len(report)}; "
+        f"accepted={accepted}/{len(report)} "
+        "(evaluation-only identity sweeps are not failed solely for weak acceptance).",
         file=sys.stderr,
     )
     return 0
@@ -321,7 +342,8 @@ def _run_bonus_mixed(args: argparse.Namespace) -> int:
         f"(domain={row['num_unique_symbols']}); "
         f"product-group metrics "
         f"{'populated' if row['max_modular_ddt_entry'] is not None else 'missing'}; "
-        f"cube_edge={row['cube_edge']}.",
+        f"cube_edge={row['cube_edge']}; accepted={row.get('accepted')} "
+        "(evaluation-only identity sweeps are not failed solely for weak acceptance).",
         file=sys.stderr,
     )
     return 0
