@@ -112,12 +112,33 @@ s_box = np.array([["a", "b"], ["c", "d"]], dtype=object)
 def test_parse_s_box_exec_range_accepts_numpy_float_edge():
     code = """
 print("Estimated time to finish: 1250 ms")
-edge = np.cbrt(np.float64(number_of_possible_symbols))
+# cbrt(8) yields an integral float; table is 2x2 so requested size is 4.
+edge = np.cbrt(np.float64(8.0))
 rows = []
 for r in range(edge):
     rows.append([format(int(r * edge + c), "02x") for c in range(edge)])
 s_box = rows
 """
-    table = parse_s_box_from_llm_output(code, num_unique_symbols=8)
-    assert len(table) == 2
+    table = parse_s_box_from_llm_output(code, num_unique_symbols=4)
+    assert table == [["00", "01"], ["02", "03"]]
+
+
+def test_parse_s_box_rejects_size_mismatch_when_requested():
+    code = 's_box = [["00", "01"], ["02", "03"]]'
+    with pytest.raises(ValueError, match="flattened size 4.*num_unique_symbols=8"):
+        parse_s_box_from_llm_output(code, num_unique_symbols=8)
+
+
+def test_parse_s_box_rejects_non_rectangular_when_size_requested():
+    code = 's_box = [["00", "01"], ["02"]]'
+    with pytest.raises(ValueError, match="rectangular"):
+        parse_s_box_from_llm_output(code, num_unique_symbols=3)
+
+
+def test_parse_s_box_ignores_intermediate_literal_list():
+    code = """
+[["junk", "row"]]
+s_box = [[format(i, "02x") for i in range(j, j + 2)] for j in range(0, number_of_possible_symbols, 2)]
+"""
+    table = parse_s_box_from_llm_output(code, num_unique_symbols=4)
     assert table == [["00", "01"], ["02", "03"]]

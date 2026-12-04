@@ -68,6 +68,22 @@ def _is_power_of_two(value: int) -> bool:
     return value > 0 and (value & (value - 1)) == 0
 
 
+def expects_product_group_metrics(
+    num_unique_symbols: int,
+    *,
+    product_group_factors: tuple[int, int, int] | None = None,
+) -> bool:
+    """True when prompt / CLI acceptance should require product-group score keys.
+
+    Explicit mixed factors always prefer the product-group path. Equal-edge cubes that
+    are not also a power of two do as well. Dual-path sizes such as 512 stay on the
+    XOR-first path to match DSPy fitness and historical prompt wording.
+    """
+    if product_group_factors is not None:
+        return True
+    return _is_perfect_cube(num_unique_symbols) and not _is_power_of_two(num_unique_symbols)
+
+
 def create_user_prompt(
     input_length: int,
     output_length: int,
@@ -85,7 +101,7 @@ def create_user_prompt(
             "do not target XOR DDT / Walsh-Hadamard."
         )
         factor_line = f"\n* product_group_factors: {a},{b},{c}"
-    elif _is_perfect_cube(num_unique_symbols) and not _is_power_of_two(num_unique_symbols):
+    elif expects_product_group_metrics(num_unique_symbols):
         metric_guidance = (
             "Prefer low modular differential peaks and low character-sum correlation "
             "for this cube alphabet; do not target XOR DDT / Walsh-Hadamard."
@@ -107,7 +123,6 @@ Return only Python 3 code that builds a variable named `s_box` as a list[list[st
 with exactly {num_unique_symbols} entries when flattened row-major.
 Use concrete numeric literals (or locally assigned constants) for sizes; do not assume
 prompt labels such as number_of_possible_symbols are predefined Python names."""
-
 
 def get_llm_response_for_prompt(system_prompt: str, user_prompt: str, model: Any = "mistral") -> str:
     response = ollama.chat(
@@ -158,24 +173,44 @@ def _coerce_str_table(value: object) -> list[list[str]] | None:
 
 
 def _table_from_ast(tree: ast.AST) -> list[list[str]] | None:
+    """Return a literal ``s_box`` / ``sbox`` / ``S_BOX`` assignment table, else None.
+
+    Intermediate nested string lists must not short-circuit the ``exec`` path that
+    builds a procedural ``s_box``.
+    """
     for node in ast.walk(tree):
-        if isinstance(node, ast.Assign):
-            for target in node.targets:
-                if isinstance(target, ast.Name) and target.id in {"s_box", "sbox", "S_BOX"}:
-                    try:
-                        value = ast.literal_eval(node.value)
-                    except (ValueError, TypeError):
-                        continue
-                    if _looks_like_str_table(value):
-                        return value
-        if isinstance(node, ast.List) and isinstance(node.ctx, ast.Load):
-            try:
-                value = ast.literal_eval(node)
-            except (ValueError, TypeError):
-                continue
-            if _looks_like_str_table(value):
-                return value
+        if not isinstance(node, ast.Assign):
+            continue
+        for target in node.targets:
+            if isinstance(target, ast.Name) and target.id in {"s_box", "sbox", "S_BOX"}:
+                try:
+                    value = ast.literal_eval(node.value)
+                except (ValueError, TypeError):
+                    continue
+                if _looks_like_str_table(value):
+                    return value
     return None
+
+
+def _require_requested_table_size(
+    table: list[list[str]],
+    num_unique_symbols: int | None,
+) -> list[list[str]]:
+    """Reject non-rectangular tables or flatten-size mismatches when size is known."""
+    if num_unique_symbols is None:
+        return table
+    row_lengths = [len(row) for row in table]
+    if not row_lengths or any(length != row_lengths[0] for length in row_lengths):
+        raise ValueError(
+            f"S-box table must be rectangular list[list[str]]; row lengths={row_lengths}"
+        )
+    flat_size = sum(row_lengths)
+    if flat_size != num_unique_symbols:
+        raise ValueError(
+            f"S-box flattened size {flat_size} does not match "
+            f"num_unique_symbols={num_unique_symbols}"
+        )
+    return table
 
 
 def _prompt_exec_bindings(
@@ -239,7 +274,8 @@ def parse_s_box_from_llm_output(
     ``exec`` fallback namespace so procedural builders can reference them. Also inject
     NumPy helpers (``array``, ``np``, ``numpy``) and a ``range`` that accepts near-integral
     NumPy/Python floats (cube-edge math often yields ``numpy.float64``).
-    Raises ``ValueError`` with a clear message when parsing fails.
+    When ``num_unique_symbols`` is set, the returned table must be rectangular with that
+    flattened size. Raises ``ValueError`` with a clear message when parsing fails.
     """
     if not text or not text.strip():
         raise ValueError("Empty LLM response; cannot parse an S-box table")
@@ -254,7 +290,7 @@ def parse_s_box_from_llm_output(
     if tree is not None:
         table = _table_from_ast(tree)
         if table is not None:
-            return table
+            return _require_requested_table_size(table, num_unique_symbols)
 
     # Last resort for research PoC: execute generated code in a tiny namespace and
     # read ``s_box`` (or call a zero-arg ``main`` / ``build_s_box`` / ``generate_s_box``).
@@ -277,7 +313,7 @@ def parse_s_box_from_llm_output(
     for key in ("s_box", "sbox", "S_BOX"):
         table = _coerce_str_table(namespace.get(key))
         if table is not None:
-            return table
+            return _require_requested_table_size(table, num_unique_symbols)
 
     for fn_name in ("build_s_box", "generate_s_box", "main", "create_s_box"):
         fn = namespace.get(fn_name)
@@ -288,10 +324,9 @@ def parse_s_box_from_llm_output(
                 continue
             table = _coerce_str_table(result)
             if table is not None:
-                return table
+                return _require_requested_table_size(table, num_unique_symbols)
 
     raise ValueError("LLM output did not yield a list[list[str]] named s_box (or a zero-arg builder returning one)")
-
 
 def get_s_box_for(
     input_length: int,

@@ -25,7 +25,12 @@ from src.primary_targets import (
     evaluate_primary_targets,
     prompt_params_for_edge,
 )
-from src.utils import get_s_box_for, parse_s_box_from_llm_output, save_s_box_tsv
+from src.utils import (
+    expects_product_group_metrics,
+    get_s_box_for,
+    parse_s_box_from_llm_output,
+    save_s_box_tsv,
+)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -54,8 +59,8 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         metavar="PATH",
         help=(
-            "After a successful single-target parse, write the candidate table as TSV "
-            "to PATH (round-trips with load_s_box_tsv)"
+            "After a scoreable single-target candidate is accepted, write the table as "
+            "TSV to PATH (round-trips with load_s_box_tsv)"
         ),
     )
     parser.add_argument(
@@ -109,6 +114,34 @@ def _print_metric_notes(metrics: dict) -> None:
         )
 
 
+def _scoreability_rejection(
+    metrics: dict,
+    *,
+    num_unique_symbols: int,
+    product_group_factors: tuple[int, int, int] | None = None,
+) -> str | None:
+    """Return an error message when the candidate is not scoreable for this request."""
+    if expects_product_group_metrics(
+        num_unique_symbols,
+        product_group_factors=product_group_factors,
+    ):
+        if (
+            metrics["max_modular_ddt_entry"] is None
+            or metrics["max_character_sum_correlation"] is None
+        ):
+            return (
+                "candidate is not scoreable for this product-group alphabet "
+                "(max_modular_ddt_entry / max_character_sum_correlation missing)"
+            )
+        return None
+    if not metrics["domain_consistency"] or metrics["max_ddt_entry"] is None:
+        return (
+            "candidate is not scoreable for this power-of-two alphabet "
+            "(domain_consistency false or max_ddt_entry missing)"
+        )
+    return None
+
+
 def _run_single_target(args: argparse.Namespace) -> int:
     try:
         if args.raw_response is not None:
@@ -132,6 +165,20 @@ def _run_single_target(args: argparse.Namespace) -> int:
         return 1
 
     assert isinstance(candidate, list)
+    metrics = evaluate_s_box(
+        s_box=candidate,
+        num_input_length=args.input_length,
+        num_output_length=args.output_length,
+        num_unique_symbols=args.num_unique_symbols,
+    )
+    rejection = _scoreability_rejection(
+        metrics,
+        num_unique_symbols=args.num_unique_symbols,
+    )
+    if rejection is not None:
+        print(f"error: {rejection}", file=sys.stderr)
+        return 1
+
     if args.save_tsv is not None:
         try:
             save_s_box_tsv(args.save_tsv, candidate)
@@ -139,13 +186,6 @@ def _run_single_target(args: argparse.Namespace) -> int:
             print(f"error: {exc}", file=sys.stderr)
             return 1
         print(f"saved_tsv: {args.save_tsv}")
-
-    metrics = evaluate_s_box(
-        s_box=candidate,
-        num_input_length=args.input_length,
-        num_output_length=args.output_length,
-        num_unique_symbols=args.num_unique_symbols,
-    )
 
     print("candidate_rows:", len(candidate))
     print("candidate_cols:", len(candidate[0]) if candidate else 0)

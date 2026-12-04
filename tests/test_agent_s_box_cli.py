@@ -113,3 +113,61 @@ def test_parse_failure_does_not_write_tsv(tmp_path: Path):
     )
     assert exit_code == 1
     assert not out_path.exists()
+
+
+def test_undersized_raw_response_rejects_without_tsv(tmp_path: Path):
+    agent = _load_agent_module()
+    raw_path = tmp_path / "undersized.txt"
+    raw_path.write_text(
+        's_box = [["01", "02", "01", "02", "01"], '
+        '["02", "01", "02", "01", "02"], '
+        '["01", "02", "01", "02", "01"], '
+        '["02", "01", "02", "01", "02"], '
+        '["01", "02", "01", "02", "01"], '
+        '["02", "01", "02", "01", "02"]]\n',
+        encoding="utf-8",
+    )
+    out_path = tmp_path / "should-not-exist.tsv"
+
+    exit_code = agent.main(
+        [
+            "--raw-response",
+            str(raw_path),
+            "--save-tsv",
+            str(out_path),
+            "--input-length",
+            "3",
+            "--output-length",
+            "3",
+            "--num-unique-symbols",
+            "125",
+        ]
+    )
+    assert exit_code == 1
+    assert not out_path.exists()
+
+
+def test_unscoreable_full_size_raw_response_rejects_without_tsv(tmp_path: Path):
+    """Size matches 125 but outputs are out of range, so product-group keys stay None."""
+    agent = _load_agent_module()
+    table = [["ff"] * 25 for _ in range(5)]
+    raw_path = tmp_path / "out-of-range.txt"
+    raw_path.write_text(f"s_box = {table!r}\n", encoding="utf-8")
+    out_path = tmp_path / "should-not-exist.tsv"
+
+    exit_code = agent.main(
+        [
+            "--raw-response",
+            str(raw_path),
+            "--save-tsv",
+            str(out_path),
+            "--input-length",
+            "3",
+            "--output-length",
+            "3",
+            "--num-unique-symbols",
+            "125",
+        ]
+    )
+    assert exit_code == 1
+    assert not out_path.exists()
