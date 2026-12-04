@@ -8,6 +8,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import ollama
 from dotenv import load_dotenv
 
@@ -145,6 +146,17 @@ def _looks_like_str_table(value: object) -> bool:
     return all(isinstance(cell, str) for row in value for cell in row)
 
 
+def _coerce_str_table(value: object) -> list[list[str]] | None:
+    """Accept ``list[list[str]]`` or a 2-D NumPy object/string array of the same shape."""
+    if _looks_like_str_table(value):
+        return value
+    if isinstance(value, np.ndarray):
+        coerced = value.tolist()
+        if _looks_like_str_table(coerced):
+            return coerced
+    return None
+
+
 def _table_from_ast(tree: ast.AST) -> list[list[str]] | None:
     for node in ast.walk(tree):
         if isinstance(node, ast.Assign):
@@ -183,6 +195,15 @@ def _prompt_exec_bindings(
     return bindings
 
 
+def _llm_exec_helpers() -> dict[str, Any]:
+    """Common scientific-Python names models omit importing (numpy is a runtime dep)."""
+    return {
+        "array": np.array,
+        "np": np,
+        "numpy": np,
+    }
+
+
 def parse_s_box_from_llm_output(
     text: str,
     *,
@@ -194,7 +215,8 @@ def parse_s_box_from_llm_output(
 
     Preferred contract (see ``data/system_prompt.txt``): Python that assigns ``s_box``.
     When prompt dimensions are known, inject the corresponding prompt-label names into the
-    ``exec`` fallback namespace so procedural builders can reference them.
+    ``exec`` fallback namespace so procedural builders can reference them. Also inject
+    NumPy helpers (``array``, ``np``, ``numpy``) that models often use without importing.
     Raises ``ValueError`` with a clear message when parsing fails.
     """
     if not text or not text.strip():
@@ -217,6 +239,7 @@ def parse_s_box_from_llm_output(
     # Use one shared mapping so list comprehensions / nested defs see prompt bindings
     # (separate locals would run with class-body scoping and hide those names).
     namespace: dict[str, Any] = {"__builtins__": __builtins__}
+    namespace.update(_llm_exec_helpers())
     namespace.update(
         _prompt_exec_bindings(
             input_length=input_length,
@@ -230,9 +253,9 @@ def parse_s_box_from_llm_output(
         raise ValueError(f"Could not parse or execute LLM S-box output: {exc}") from exc
 
     for key in ("s_box", "sbox", "S_BOX"):
-        candidate = namespace.get(key)
-        if _looks_like_str_table(candidate):
-            return candidate
+        table = _coerce_str_table(namespace.get(key))
+        if table is not None:
+            return table
 
     for fn_name in ("build_s_box", "generate_s_box", "main", "create_s_box"):
         fn = namespace.get(fn_name)
@@ -241,8 +264,9 @@ def parse_s_box_from_llm_output(
                 result = fn()
             except TypeError:
                 continue
-            if _looks_like_str_table(result):
-                return result
+            table = _coerce_str_table(result)
+            if table is not None:
+                return table
 
     raise ValueError("LLM output did not yield a list[list[str]] named s_box (or a zero-arg builder returning one)")
 

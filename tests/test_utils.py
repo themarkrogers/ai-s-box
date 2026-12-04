@@ -87,5 +87,23 @@ def test_prompts_discourage_unbound_prompt_label_names():
     user_prompt = create_user_prompt(3, 3, 125)
     assert "concrete numeric literals" in system_prompt
     assert "predefined Python names" in system_prompt
+    assert "import it explicitly" in system_prompt
     assert "concrete numeric literals" in user_prompt
     assert "number_of_possible_symbols" in user_prompt
+
+
+def test_parse_s_box_exec_injects_numpy_array_helper():
+    code = """
+s_box = array([
+    ["00", "01"],
+    ["02", "03"],
+], dtype=object)
+"""
+    assert parse_s_box_from_llm_output(code) == [["00", "01"], ["02", "03"]]
+
+
+def test_parse_s_box_exec_accepts_numpy_module_alias():
+    code = """
+s_box = np.array([["a", "b"], ["c", "d"]], dtype=object)
+"""
+    assert parse_s_box_from_llm_output(code) == [["a", "b"], ["c", "d"]]
