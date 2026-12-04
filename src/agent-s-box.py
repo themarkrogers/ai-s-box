@@ -29,6 +29,7 @@ from src.utils import (
     expects_product_group_metrics,
     get_s_box_for,
     parse_s_box_from_llm_output,
+    require_requested_table_size,
     save_s_box_tsv,
 )
 
@@ -59,8 +60,9 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         metavar="PATH",
         help=(
-            "After a scoreable single-target candidate is accepted, write the table as "
-            "TSV to PATH (round-trips with load_s_box_tsv)"
+            "After a single-target candidate parses as list[list[str]], write the table "
+            "as TSV to PATH even if size or scoreability checks later fail "
+            "(round-trips with load_s_box_tsv)"
         ),
     )
     parser.add_argument(
@@ -142,7 +144,18 @@ def _scoreability_rejection(
     return None
 
 
+def _maybe_save_tsv(path: str, candidate: list[list[str]]) -> str | None:
+    """Write ``candidate`` to ``path``; return an error message on failure."""
+    try:
+        save_s_box_tsv(path, candidate)
+    except Exception as exc:  # noqa: BLE001 -- surface write failures clearly
+        return str(exc)
+    return None
+
+
 def _run_single_target(args: argparse.Namespace) -> int:
+    # Parse without size enforcement so --save-tsv can persist a table that is the
+    # wrong flattened length; size / scoreability still reject after the write.
     try:
         if args.raw_response is not None:
             text = Path(args.raw_response).read_text(encoding="utf-8")
@@ -151,6 +164,7 @@ def _run_single_target(args: argparse.Namespace) -> int:
                 input_length=args.input_length,
                 output_length=args.output_length,
                 num_unique_symbols=args.num_unique_symbols,
+                enforce_size=False,
             )
         else:
             candidate = get_s_box_for(
@@ -159,12 +173,27 @@ def _run_single_target(args: argparse.Namespace) -> int:
                 args.num_unique_symbols,
                 model_id=args.model,
                 parse=True,
+                enforce_size=False,
             )
     except Exception as exc:  # noqa: BLE001 -- CLI must surface LM/parse failures clearly
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
     assert isinstance(candidate, list)
+
+    if args.save_tsv is not None:
+        save_error = _maybe_save_tsv(args.save_tsv, candidate)
+        if save_error is not None:
+            print(f"error: {save_error}", file=sys.stderr)
+            return 1
+        print(f"saved_tsv: {args.save_tsv}")
+
+    try:
+        require_requested_table_size(candidate, args.num_unique_symbols)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
     metrics = evaluate_s_box(
         s_box=candidate,
         num_input_length=args.input_length,
@@ -178,14 +207,6 @@ def _run_single_target(args: argparse.Namespace) -> int:
     if rejection is not None:
         print(f"error: {rejection}", file=sys.stderr)
         return 1
-
-    if args.save_tsv is not None:
-        try:
-            save_s_box_tsv(args.save_tsv, candidate)
-        except Exception as exc:  # noqa: BLE001 -- surface write failures clearly
-            print(f"error: {exc}", file=sys.stderr)
-            return 1
-        print(f"saved_tsv: {args.save_tsv}")
 
     print("candidate_rows:", len(candidate))
     print("candidate_cols:", len(candidate[0]) if candidate else 0)

@@ -129,6 +129,16 @@ def test_parse_s_box_rejects_size_mismatch_when_requested():
         parse_s_box_from_llm_output(code, num_unique_symbols=8)
 
 
+def test_parse_s_box_enforce_size_false_returns_mismatched_table():
+    code = 's_box = [["00", "01"], ["02", "03"]]'
+    table = parse_s_box_from_llm_output(
+        code,
+        num_unique_symbols=8,
+        enforce_size=False,
+    )
+    assert table == [["00", "01"], ["02", "03"]]
+
+
 def test_parse_s_box_rejects_non_rectangular_when_size_requested():
     code = 's_box = [["00", "01"], ["02"]]'
     with pytest.raises(ValueError, match="rectangular"):

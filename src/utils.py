@@ -192,7 +192,7 @@ def _table_from_ast(tree: ast.AST) -> list[list[str]] | None:
     return None
 
 
-def _require_requested_table_size(
+def require_requested_table_size(
     table: list[list[str]],
     num_unique_symbols: int | None,
 ) -> list[list[str]]:
@@ -266,6 +266,7 @@ def parse_s_box_from_llm_output(
     input_length: int | None = None,
     output_length: int | None = None,
     num_unique_symbols: int | None = None,
+    enforce_size: bool = True,
 ) -> list[list[str]]:
     """Extract a ``list[list[str]]`` S-box from model output (Python code or literal).
 
@@ -274,13 +275,16 @@ def parse_s_box_from_llm_output(
     ``exec`` fallback namespace so procedural builders can reference them. Also inject
     NumPy helpers (``array``, ``np``, ``numpy``) and a ``range`` that accepts near-integral
     NumPy/Python floats (cube-edge math often yields ``numpy.float64``).
-    When ``num_unique_symbols`` is set, the returned table must be rectangular with that
-    flattened size. Raises ``ValueError`` with a clear message when parsing fails.
+    When ``num_unique_symbols`` is set and ``enforce_size`` is True (default), the returned
+    table must be rectangular with that flattened size. Pass ``enforce_size=False`` to keep
+    prompt bindings while returning a parseable table even when size mismatches (callers can
+    still run ``require_requested_table_size``). Raises ``ValueError`` when parsing fails.
     """
     if not text or not text.strip():
         raise ValueError("Empty LLM response; cannot parse an S-box table")
 
     code = _strip_markdown_fences(text)
+    size_to_enforce = num_unique_symbols if enforce_size else None
 
     try:
         tree = ast.parse(code)
@@ -290,7 +294,7 @@ def parse_s_box_from_llm_output(
     if tree is not None:
         table = _table_from_ast(tree)
         if table is not None:
-            return _require_requested_table_size(table, num_unique_symbols)
+            return require_requested_table_size(table, size_to_enforce)
 
     # Last resort for research PoC: execute generated code in a tiny namespace and
     # read ``s_box`` (or call a zero-arg ``main`` / ``build_s_box`` / ``generate_s_box``).
@@ -313,7 +317,7 @@ def parse_s_box_from_llm_output(
     for key in ("s_box", "sbox", "S_BOX"):
         table = _coerce_str_table(namespace.get(key))
         if table is not None:
-            return _require_requested_table_size(table, num_unique_symbols)
+            return require_requested_table_size(table, size_to_enforce)
 
     for fn_name in ("build_s_box", "generate_s_box", "main", "create_s_box"):
         fn = namespace.get(fn_name)
@@ -324,7 +328,7 @@ def parse_s_box_from_llm_output(
                 continue
             table = _coerce_str_table(result)
             if table is not None:
-                return _require_requested_table_size(table, num_unique_symbols)
+                return require_requested_table_size(table, size_to_enforce)
 
     raise ValueError("LLM output did not yield a list[list[str]] named s_box (or a zero-arg builder returning one)")
 
@@ -335,12 +339,15 @@ def get_s_box_for(
     model_id: Any = "mistral",
     *,
     parse: bool = True,
+    enforce_size: bool = True,
     product_group_factors: tuple[int, int, int] | None = None,
 ) -> list[list[str]] | str:
     """Request an S-box from the LLM.
 
     When ``parse`` is True (default), return a ``list[list[str]]`` or raise ``ValueError``.
     When ``parse`` is False, return the raw model text.
+    ``enforce_size`` is forwarded to ``parse_s_box_from_llm_output`` (ignored when ``parse``
+    is False).
     """
     system_prompt = create_system_prompt()
     user_query = create_user_prompt(
@@ -357,4 +364,5 @@ def get_s_box_for(
         input_length=input_length,
         output_length=output_length,
         num_unique_symbols=num_unique_symbols,
+        enforce_size=enforce_size,
     )

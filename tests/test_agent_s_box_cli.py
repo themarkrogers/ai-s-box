@@ -115,7 +115,7 @@ def test_parse_failure_does_not_write_tsv(tmp_path: Path):
     assert not out_path.exists()
 
 
-def test_undersized_raw_response_rejects_without_tsv(tmp_path: Path):
+def test_undersized_raw_response_saves_tsv_then_rejects(tmp_path: Path):
     agent = _load_agent_module()
     raw_path = tmp_path / "undersized.txt"
     raw_path.write_text(
@@ -127,7 +127,7 @@ def test_undersized_raw_response_rejects_without_tsv(tmp_path: Path):
         '["02", "01", "02", "01", "02"]]\n',
         encoding="utf-8",
     )
-    out_path = tmp_path / "should-not-exist.tsv"
+    out_path = tmp_path / "undersized.tsv"
 
     exit_code = agent.main(
         [
@@ -144,16 +144,18 @@ def test_undersized_raw_response_rejects_without_tsv(tmp_path: Path):
         ]
     )
     assert exit_code == 1
-    assert not out_path.exists()
+    assert out_path.is_file()
+    reloaded = load_s_box_tsv(out_path)
+    assert len([cell for row in reloaded for cell in row]) == 30
 
 
-def test_unscoreable_full_size_raw_response_rejects_without_tsv(tmp_path: Path):
+def test_unscoreable_full_size_raw_response_saves_tsv_then_rejects(tmp_path: Path):
     """Size matches 125 but outputs are out of range, so product-group keys stay None."""
     agent = _load_agent_module()
     table = [["ff"] * 25 for _ in range(5)]
     raw_path = tmp_path / "out-of-range.txt"
     raw_path.write_text(f"s_box = {table!r}\n", encoding="utf-8")
-    out_path = tmp_path / "should-not-exist.tsv"
+    out_path = tmp_path / "out-of-range.tsv"
 
     exit_code = agent.main(
         [
@@ -170,4 +172,5 @@ def test_unscoreable_full_size_raw_response_rejects_without_tsv(tmp_path: Path):
         ]
     )
     assert exit_code == 1
-    assert not out_path.exists()
+    assert out_path.is_file()
+    assert load_s_box_tsv(out_path) == table

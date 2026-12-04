@@ -68,7 +68,8 @@ PYTHONPATH=. uv run python src/agent-s-box.py --input-length 3 --output-length 3
 ```
 
 Generate the first `5x5x5` cube candidate and save the parsed table as TSV (reloadable with
-`load_s_box_tsv`):
+`load_s_box_tsv`). `--save-tsv` writes as soon as a `list[list[str]]` parses, even if a later
+size or scoreability check fails:
 
 ```bash
 PYTHONPATH=. uv run python src/agent-s-box.py --input-length 3 --output-length 3 \

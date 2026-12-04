@@ -15,15 +15,17 @@ analyzer packages.
 
 * Choose cryptographic (not just optimizer) cutoffs for `max_modular_ddt_entry` / `max_character_sum_correlation` across
   `n` in `5..11` and mixed products
-  * Make a 5x5x5 cube
-  * Make a 5x5x7 cuboid
-  * Make a 5x7x7 cuboid
-  * Make a 7x7x7 cuboid
-  * Make a 5x5x11 cuboid
-  * Make a 5x7x11 cuboid
-  * Make a 5x11x11 cuboid
-  * Make a 7x11x11 cuboid
-  * Make a 11x11x11 cuboid
+  * [x] Make a 5x5x5 cube:
+    * `PYTHONPATH=. uv run python src/agent-s-box.py --input-length 3 --output-length 3 --num-unique-symbols 125 --save-tsv logs/first-5x5x5.tsv`
+  * [ ] Make a 5x5x7 cuboid
+    * TBD 
+  * [ ] Make a 5x7x7 cuboid
+  * [ ] Make a 7x7x7 cuboid
+  * [ ] Make a 5x5x11 cuboid
+  * [ ] Make a 5x7x11 cuboid
+  * [ ] Make a 5x11x11 cuboid
+  * [ ] Make a 7x11x11 cuboid
+  * [ ] Make a 11x11x11 cuboid
 * Keep `evaluate_s_box` as the scoring owner; do not invent XOR results for non-`2**k` domains
 
 ## 2. Broader experiment coverage
