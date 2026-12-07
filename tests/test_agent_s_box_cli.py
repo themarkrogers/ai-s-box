@@ -73,8 +73,7 @@ def test_raw_response_exec_uses_prompt_bindings(tmp_path: Path):
     agent = _load_agent_module()
     raw_path = tmp_path / "procedural.txt"
     raw_path.write_text(
-        "s_box = [[format(i, '02x') for i in range(j, j + 5)] "
-        "for j in range(0, number_of_possible_symbols, 5)]\n",
+        "s_box = [[format(i, '02x') for i in range(j, j + 5)] for j in range(0, number_of_possible_symbols, 5)]\n",
         encoding="utf-8",
     )
     out_path = tmp_path / "bound-5x5x5.tsv"
@@ -316,3 +315,63 @@ def test_single_target_mixed_factors_rejects_symbol_mismatch(tmp_path: Path, cap
     )
     assert exit_code == 2
     assert "does not match" in capsys.readouterr().err
+
+
+def test_optimize_random_seed_archives_best_beating_identity(tmp_path: Path, capsys):
+    agent = _load_agent_module()
+    candidates = tmp_path / "candidates"
+    out_path = tmp_path / "optimized-5x5x5.tsv"
+
+    exit_code = agent.main(
+        [
+            "--seed-source",
+            "random",
+            "--optimize",
+            "--search-budget",
+            "40",
+            "--rng-seed",
+            "0",
+            "--save-tsv",
+            str(out_path),
+            "--candidates-dir",
+            str(candidates),
+            "--input-length",
+            "3",
+            "--output-length",
+            "3",
+            "--num-unique-symbols",
+            "125",
+        ]
+    )
+    # Random hill-climb typically still fails acceptance; archive and TSV must exist.
+    assert exit_code == 1
+    assert out_path.is_file()
+    archived = list(candidates.glob("*.tsv"))
+    assert len(archived) == 1
+    record_path = archived[0].with_suffix(".json")
+    assert record_path.is_file()
+    record = __import__("json").loads(record_path.read_text(encoding="utf-8"))
+    assert record["seed_source"] == "random"
+    assert record["metrics"]["max_modular_ddt_entry"] < 125
+    assert record["metrics"]["max_character_sum_correlation"] < 1.0
+    out = capsys.readouterr()
+    assert "local_search:" in out.out
+    assert "fitness:" in out.out
+
+
+def test_optimize_identity_seed_without_llm(tmp_path: Path):
+    agent = _load_agent_module()
+    exit_code = agent.main(
+        [
+            "--seed-source",
+            "identity",
+            "--optimize",
+            "--search-budget",
+            "40",
+            "--rng-seed",
+            "1",
+            "--num-unique-symbols",
+            "125",
+        ]
+    )
+    assert exit_code == 1

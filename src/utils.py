@@ -6,6 +6,7 @@ import ast
 import os
 import re
 import signal
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -13,8 +14,14 @@ import numpy as np
 import ollama
 from dotenv import load_dotenv
 
-from src.acceptance import product_group_acceptance_limits, strength_rejection, xor_acceptance_limits
+from src.acceptance import (
+    acceptance_summary,
+    product_group_acceptance_limits,
+    strength_rejection,
+    xor_acceptance_limits,
+)
 from src.evaluate_s_box import evaluate_s_box
+from src.ranking import fitness_from_metrics
 
 # Bound runaway model builders (nested 343^3 loops, accidental ``while True``, etc.).
 _LLM_EXEC_TIMEOUT_S = 20.0
@@ -120,8 +127,10 @@ def create_user_prompt(
     num_unique_symbols: int,
     *,
     product_group_factors: tuple[int, int, int] | None = None,
+    feedback: str | None = None,
 ) -> str:
     # Product-group guidance for explicit factors and equal-edge cubes (including 512).
+    construction_hint = ""
     if product_group_factors is not None:
         a, b, c = product_group_factors
         max_modular, max_corr = product_group_acceptance_limits((a, b, c))
@@ -133,6 +142,11 @@ def create_user_prompt(
             "do not target XOR DDT / Walsh-Hadamard."
         )
         factor_line = f"\n* product_group_factors: {a},{b},{c}"
+        construction_hint = (
+            "Prefer a short construction or seed permutation (coordinate-wise affine maps, "
+            "Latin-style recipes, or seeded shuffles) that assigns s_box; trusted repository "
+            "code will optimize metrics -- do not nest metric search inside the builder."
+        )
     elif expects_product_group_metrics(num_unique_symbols):
         edge = round(num_unique_symbols ** (1.0 / 3.0))
         max_modular, max_corr = product_group_acceptance_limits((edge, edge, edge))
@@ -146,6 +160,12 @@ def create_user_prompt(
             f"layout whose flattened length is exactly {num_unique_symbols})."
         )
         factor_line = ""
+        construction_hint = (
+            "Prefer a short construction or seed permutation on (Z/nZ)**3 "
+            "(coordinate-wise affine maps, Latin-style recipes, or seeded shuffles) that "
+            "assigns s_box; trusted repository code will optimize metrics -- do not nest "
+            "metric search inside the builder."
+        )
     else:
         ddt_limit = xor_acceptance_limits()
         metric_guidance = (
@@ -153,18 +173,211 @@ def create_user_prompt(
             f"the alphabet is a power of two; target max_ddt_entry <= {ddt_limit}."
         )
         factor_line = ""
+    construction_block = f"\n{construction_hint}\n" if construction_hint else "\n"
+    feedback_block = f"\n{feedback.strip()}\n" if feedback and feedback.strip() else ""
     return f"""Can you create a cryptographic s-box that fit these parameters?
 * number_of_characters_in_input: {input_length}
 * number_of_characters_in_output: {output_length}
 * number_of_possible_symbols: {num_unique_symbols}{factor_line}
 
 {metric_guidance}
-
+{construction_block}{feedback_block}
 Return only Python 3 code that builds a variable named `s_box` as a list[list[str]]
 with exactly {num_unique_symbols} entries when flattened row-major.
 Use concrete numeric literals (or locally assigned constants) for sizes; do not assume
 prompt labels such as number_of_possible_symbols are predefined Python names.
 Do not print estimated runtimes or call numpy.timedelta64 for decoration."""
+
+
+def _metric_feedback_message(
+    metrics: dict[str, Any],
+    rejection: str,
+    *,
+    num_unique_symbols: int,
+    product_group_factors: tuple[int, int, int] | None,
+) -> str:
+    """Build a repair hint from observed peaks and active acceptance limits."""
+    summary = acceptance_summary(
+        metrics,
+        num_unique_symbols=num_unique_symbols,
+        product_group_factors=product_group_factors,
+    )
+    observed = summary.get("observed") or {}
+    limits = summary.get("limits")
+    lines = [
+        "Previous candidate was rejected after scoring.",
+        f"Rejection: {rejection}",
+        (
+            "Observed peaks: "
+            f"max_modular_ddt_entry={observed.get('max_modular_ddt_entry')}, "
+            f"max_character_sum_correlation={observed.get('max_character_sum_correlation')}, "
+            f"max_ddt_entry={observed.get('max_ddt_entry')}."
+        ),
+    ]
+    if limits is not None:
+        lines.append(f"Active limits: {limits}.")
+    lines.append(
+        "Revise the builder or table (prefer a different construction or seed permutation) "
+        "so the next candidate improves those peaks toward the limits."
+    )
+    return "\n".join(lines)
+
+
+@dataclass(frozen=True)
+class SBoxGenerationResult:
+    """Parsed LLM generation outcome, including best-so-far when acceptance fails."""
+
+    table: list[list[str]]
+    metrics: dict[str, Any] | None
+    fitness: float
+    accepted: bool
+    attempts_used: int
+    last_error: str | None
+
+
+def generate_s_box_candidate(
+    input_length: int,
+    output_length: int,
+    num_unique_symbols: int,
+    model_id: Any = "mistral",
+    *,
+    enforce_size: bool = True,
+    product_group_factors: tuple[int, int, int] | None = None,
+    attempts: int = 3,
+) -> SBoxGenerationResult:
+    """Request an S-box with metric-informed retries; always track best-so-far by fitness.
+
+    On parse / size failure, the next turn gets a short structural hint. On scoreability or
+    strength rejection, the next turn includes observed peaks and active limits. When no
+    attempt is accepted, returns the highest-fitness scoreable table if one exists (callers
+    that require acceptance should check ``accepted`` or use ``get_s_box_for``).
+    """
+    if attempts < 1:
+        raise ValueError(f"attempts must be >= 1; got {attempts}")
+
+    system_prompt = create_system_prompt()
+    feedback: str | None = None
+    last_error: Exception | None = None
+    best_table: list[list[str]] | None = None
+    best_metrics: dict[str, Any] | None = None
+    best_fitness = float("-inf")
+    attempts_used = 0
+
+    for _ in range(attempts):
+        attempts_used += 1
+        user_query = create_user_prompt(
+            input_length,
+            output_length,
+            num_unique_symbols,
+            product_group_factors=product_group_factors,
+            feedback=feedback,
+        )
+        output = get_llm_response_for_prompt(
+            system_prompt=system_prompt,
+            user_prompt=user_query,
+            model=model_id,
+        )
+        try:
+            table = parse_s_box_from_llm_output(
+                output,
+                input_length=input_length,
+                output_length=output_length,
+                num_unique_symbols=num_unique_symbols,
+                enforce_size=False,
+            )
+        except ValueError as exc:
+            last_error = exc
+            feedback = (
+                "Previous attempt failed to parse as Python that assigns s_box: "
+                f"{exc}. Fix the builder so it assigns a rectangular list[list[str]]."
+            )
+            continue
+
+        try:
+            require_requested_table_size(table, num_unique_symbols)
+        except ValueError as exc:
+            last_error = exc
+            # Still track a mismatched table only when enforce_size is False and nothing
+            # better exists yet -- fitness will be structural-only after evaluation fails size.
+            if best_table is None:
+                best_table = table
+            feedback = (
+                f"Previous attempt had the wrong flattened size ({exc}). "
+                f"Emit a table with exactly {num_unique_symbols} entries."
+            )
+            continue
+
+        metrics = evaluate_s_box(
+            s_box=table,
+            num_input_length=input_length,
+            num_output_length=output_length,
+            num_unique_symbols=num_unique_symbols,
+            product_group_factors=product_group_factors,
+        )
+        fitness, _ = fitness_from_metrics(
+            metrics,
+            num_unique_symbols=num_unique_symbols,
+            product_group_factors=product_group_factors,
+        )
+        if fitness >= best_fitness:
+            best_fitness = fitness
+            best_table = table
+            best_metrics = metrics
+
+        rejection = scoreability_rejection(
+            metrics,
+            num_unique_symbols=num_unique_symbols,
+            product_group_factors=product_group_factors,
+        ) or strength_rejection(
+            metrics,
+            num_unique_symbols=num_unique_symbols,
+            product_group_factors=product_group_factors,
+        )
+        if rejection is not None:
+            last_error = ValueError(rejection)
+            feedback = _metric_feedback_message(
+                metrics,
+                rejection,
+                num_unique_symbols=num_unique_symbols,
+                product_group_factors=product_group_factors,
+            )
+            continue
+
+        return SBoxGenerationResult(
+            table=table,
+            metrics=metrics,
+            fitness=fitness,
+            accepted=True,
+            attempts_used=attempts_used,
+            last_error=None,
+        )
+
+    if best_table is not None and (not enforce_size or best_metrics is not None):
+        # Prefer a size-valid scored table; undersized-only best is allowed when
+        # enforce_size is False (CLI --save-tsv contract).
+        if best_metrics is None and enforce_size:
+            assert last_error is not None
+            raise last_error
+        accepted = False
+        if best_metrics is not None:
+            accepted = bool(
+                acceptance_summary(
+                    best_metrics,
+                    num_unique_symbols=num_unique_symbols,
+                    product_group_factors=product_group_factors,
+                )["accepted"]
+            )
+        return SBoxGenerationResult(
+            table=best_table,
+            metrics=best_metrics,
+            fitness=best_fitness if best_metrics is not None else 0.0,
+            accepted=accepted,
+            attempts_used=attempts_used,
+            last_error=str(last_error) if last_error is not None else None,
+        )
+
+    assert last_error is not None
+    raise last_error
 
 
 def get_llm_response_for_prompt(system_prompt: str, user_prompt: str, model: Any = "mistral") -> str:
@@ -466,6 +679,7 @@ def parse_s_box_from_llm_output(
 
     raise ValueError("LLM output did not yield a list[list[str]] named s_box (or a zero-arg builder returning one)")
 
+
 def get_s_box_for(
     input_length: int,
     output_length: int,
@@ -481,68 +695,40 @@ def get_s_box_for(
 
     When ``parse`` is True (default), return a ``list[list[str]]`` or raise ``ValueError``.
     When ``parse`` is False, return the raw model text from a single call.
-    ``enforce_size`` is forwarded to ``parse_s_box_from_llm_output`` (ignored when ``parse``
-    is False). When parsing, retry up to ``attempts`` times on parse/exec failure, wrong
-    size, missing scoreability, or strength rejection (flaky model builders are common for
-    larger cubes such as 343).
+    ``enforce_size`` is forwarded to generation (ignored when ``parse`` is False). When
+    parsing, retry up to ``attempts`` times with metric-informed feedback on parse/exec
+    failure, wrong size, missing scoreability, or strength rejection. With
+    ``enforce_size=False``, returns the best-so-far table by fitness when no attempt is
+    accepted (CLI ``--save-tsv`` contract). Prefer ``generate_s_box_candidate`` when callers
+    need attempt metadata.
     """
-    if attempts < 1:
-        raise ValueError(f"attempts must be >= 1; got {attempts}")
+    if not parse:
+        system_prompt = create_system_prompt()
+        user_query = create_user_prompt(
+            input_length,
+            output_length,
+            num_unique_symbols,
+            product_group_factors=product_group_factors,
+        )
+        return get_llm_response_for_prompt(
+            system_prompt=system_prompt,
+            user_prompt=user_query,
+            model=model_id,
+        )
 
-    system_prompt = create_system_prompt()
-    user_query = create_user_prompt(
+    result = generate_s_box_candidate(
         input_length,
         output_length,
         num_unique_symbols,
+        model_id=model_id,
+        enforce_size=enforce_size,
         product_group_factors=product_group_factors,
+        attempts=attempts,
     )
-    if not parse:
-        return get_llm_response_for_prompt(system_prompt=system_prompt, user_prompt=user_query, model=model_id)
-
-    last_error: Exception | None = None
-    last_table: list[list[str]] | None = None
-    for _ in range(attempts):
-        output = get_llm_response_for_prompt(system_prompt=system_prompt, user_prompt=user_query, model=model_id)
-        try:
-            # Parse without size enforcement so a final undersized table can still be
-            # returned when enforce_size=False (CLI --save-tsv contract).
-            table = parse_s_box_from_llm_output(
-                output,
-                input_length=input_length,
-                output_length=output_length,
-                num_unique_symbols=num_unique_symbols,
-                enforce_size=False,
-            )
-        except ValueError as exc:
-            last_error = exc
-            continue
-        last_table = table
-        try:
-            require_requested_table_size(table, num_unique_symbols)
-        except ValueError as exc:
-            last_error = exc
-            continue
-        metrics = evaluate_s_box(
-            s_box=table,
-            num_input_length=input_length,
-            num_output_length=output_length,
-            num_unique_symbols=num_unique_symbols,
-            product_group_factors=product_group_factors,
-        )
-        rejection = scoreability_rejection(
-            metrics,
-            num_unique_symbols=num_unique_symbols,
-            product_group_factors=product_group_factors,
-        ) or strength_rejection(
-            metrics,
-            num_unique_symbols=num_unique_symbols,
-            product_group_factors=product_group_factors,
-        )
-        if rejection is not None:
-            last_error = ValueError(rejection)
-            continue
-        return table
-    if not enforce_size and last_table is not None:
-        return last_table
-    assert last_error is not None
-    raise last_error
+    if result.accepted:
+        return result.table
+    if not enforce_size:
+        return result.table
+    if result.last_error is not None:
+        raise ValueError(result.last_error)
+    raise ValueError("candidate generation failed without an accepted table")

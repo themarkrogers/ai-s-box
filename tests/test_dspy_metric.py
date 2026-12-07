@@ -94,3 +94,22 @@ def test_metric_fails_unparseable():
     example = SimpleNamespace(question="3,3,125")
     assert s_box_dspy_metric(example, pred, trace=()) is False
     assert s_box_dspy_metric(example, pred, trace=None) == 0.0
+
+
+def test_load_few_shot_trainset_includes_product_group_demos(tmp_path: Path):
+    from src.dspy_utils import load_few_shot_trainset
+    from src.primary_targets import identity_cube_table
+    from src.utils import save_s_box_tsv
+
+    demos = tmp_path / "product_group_demos"
+    demos.mkdir()
+    table = identity_cube_table(5)
+    save_s_box_tsv(demos / "cube5.tsv", table)
+    (demos / "cube5.factors.json").write_text(
+        '{"product_group_factors": [5, 5, 5], "question": "3,3,125"}\n',
+        encoding="utf-8",
+    )
+    examples = load_few_shot_trainset(product_group_demos_dir=demos)
+    assert len(examples) == 3  # two Rijndael + one cube demo
+    assert examples[-1].question == "3,3,125"
+    assert examples[-1].product_group_factors == (5, 5, 5)

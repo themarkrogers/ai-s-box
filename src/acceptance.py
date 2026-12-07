@@ -80,10 +80,7 @@ def strength_rejection(
     if metrics.get("domain_consistency") and max_ddt is not None:
         limit = xor_acceptance_limits()
         if int(max_ddt) > limit:
-            return (
-                "candidate fails XOR strength limits "
-                f"(max_ddt_entry={max_ddt} limit<={limit})"
-            )
+            return f"candidate fails XOR strength limits (max_ddt_entry={max_ddt} limit<={limit})"
         return None
     return None
 

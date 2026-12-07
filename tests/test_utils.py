@@ -197,6 +197,67 @@ def test_get_s_box_for_raises_when_all_attempts_weak(monkeypatch: pytest.MonkeyP
         utils_mod.get_s_box_for(8, 8, 256, attempts=2)
 
 
+def test_generate_s_box_candidate_feeds_metrics_on_retry(monkeypatch: pytest.MonkeyPatch):
+    import src.utils as utils_mod
+
+    strong = load_s_box_tsv(REPO_ROOT / "data" / "rijndael-forward.tsv")
+    identity_bytes = [[f"{i:02x}" for i in range(j, j + 16)] for j in range(0, 256, 16)]
+    replies = [
+        f"s_box = {identity_bytes!r}",
+        f"s_box = {strong!r}",
+    ]
+    seen_prompts: list[str] = []
+
+    def fake_llm(*, system_prompt, user_prompt, model):
+        del system_prompt, model
+        seen_prompts.append(user_prompt)
+        return replies.pop(0)
+
+    monkeypatch.setattr(utils_mod, "get_llm_response_for_prompt", fake_llm)
+    result = utils_mod.generate_s_box_candidate(8, 8, 256, attempts=3)
+    assert result.accepted is True
+    assert result.table == strong
+    assert result.attempts_used == 2
+    assert "Previous candidate was rejected" in seen_prompts[1]
+    assert "max_ddt_entry" in seen_prompts[1]
+
+
+def test_generate_s_box_candidate_keeps_best_when_unaccepted(monkeypatch: pytest.MonkeyPatch):
+    import src.utils as utils_mod
+
+    weak = identity_cube_table(5)
+    replies = [f"s_box = {weak!r}", f"s_box = {weak!r}"]
+
+    def fake_llm(*, system_prompt, user_prompt, model):
+        del system_prompt, user_prompt, model
+        return replies.pop(0)
+
+    monkeypatch.setattr(utils_mod, "get_llm_response_for_prompt", fake_llm)
+    result = utils_mod.generate_s_box_candidate(
+        3,
+        3,
+        125,
+        enforce_size=False,
+        attempts=2,
+    )
+    assert result.accepted is False
+    assert result.table == weak
+    assert result.metrics is not None
+    assert result.metrics["max_modular_ddt_entry"] == 125
+    assert "product-group strength" in (result.last_error or "")
+
+
+def test_cube_user_prompt_mentions_construction_seed():
+    user_prompt = create_user_prompt(3, 3, 125)
+    assert "seed permutation" in user_prompt or "construction" in user_prompt
+    assert "trusted repository" in user_prompt
+
+
+def test_user_prompt_includes_optional_feedback():
+    user_prompt = create_user_prompt(3, 3, 125, feedback="Revision note: lower modular DDT.")
+    assert "Revision note: lower modular DDT." in user_prompt
+
+
 def test_parse_s_box_exec_injects_numpy_array_helper():
     code = """
 s_box = array([

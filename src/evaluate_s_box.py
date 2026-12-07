@@ -224,9 +224,7 @@ def _dft_1d_inplace(column: list[complex], length: int) -> None:
 def _fft3_product_group(values: list[complex], factors: ProductGroupFactors) -> list[complex]:
     """3D DFT on ``(Z/aZ) x (Z/bZ) x (Z/cZ)`` in little-endian flat order."""
     a, b, c = factors
-    cube = [
-        [[values[coords_to_index((c0, c1, c2), factors)] for c2 in range(c)] for c1 in range(b)] for c0 in range(a)
-    ]
+    cube = [[[values[coords_to_index((c0, c1, c2), factors)] for c2 in range(c)] for c1 in range(b)] for c0 in range(a)]
 
     for c1 in range(b):
         for c2 in range(c):
