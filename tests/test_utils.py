@@ -247,6 +247,161 @@ def test_generate_s_box_candidate_keeps_best_when_unaccepted(monkeypatch: pytest
     assert "product-group strength" in (result.last_error or "")
 
 
+def _scripted_llm(replies: list[object], seen_prompts: list[str]):
+    """Fake LLM: return string replies in order; raise exception replies instead of returning."""
+
+    def fake_llm(*, system_prompt, user_prompt, model):
+        del system_prompt, model
+        seen_prompts.append(user_prompt)
+        reply = replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+    return fake_llm
+
+
+def test_generate_s_box_candidate_llm_error_consumes_one_attempt(monkeypatch: pytest.MonkeyPatch):
+    import src.utils as utils_mod
+
+    strong = load_s_box_tsv(REPO_ROOT / "data" / "rijndael-forward.tsv")
+    seen_prompts: list[str] = []
+    replies: list[object] = [ConnectionError("ollama unreachable"), f"s_box = {strong!r}"]
+    monkeypatch.setattr(utils_mod, "get_llm_response_for_prompt", _scripted_llm(replies, seen_prompts))
+
+    result = utils_mod.generate_s_box_candidate(8, 8, 256, attempts=3)
+    assert result.accepted is True
+    assert result.attempts_used == 2
+    assert [attempt.outcome for attempt in result.attempt_log] == ["llm_error", "accepted"]
+    assert "ollama unreachable" in (result.attempt_log[0].message or "")
+    assert result.attempt_log[0].code is None
+
+
+def test_generate_s_box_candidate_history_carries_prior_code(monkeypatch: pytest.MonkeyPatch):
+    import src.utils as utils_mod
+
+    weak = identity_cube_table(5)
+    seen_prompts: list[str] = []
+    replies: list[object] = [
+        "def remainder(a, b):\n    return a % b\ns_box = remainder(7)  # marker-builder",
+        f"s_box = {weak!r}",
+        f"s_box = {weak!r}",
+    ]
+    monkeypatch.setattr(utils_mod, "get_llm_response_for_prompt", _scripted_llm(replies, seen_prompts))
+
+    result = utils_mod.generate_s_box_candidate(3, 3, 125, enforce_size=False, attempts=3)
+    assert [attempt.outcome for attempt in result.attempt_log] == ["parse_error", "rejected", "rejected"]
+    assert "marker-builder" not in seen_prompts[0]
+    assert "marker-builder" in seen_prompts[1]
+    assert "failed to parse" in seen_prompts[1]
+    # Third prompt keeps the earlier failure and shows the scored attempt with peaks.
+    assert "marker-builder" in seen_prompts[2]
+    assert "Previous candidate was rejected" in seen_prompts[2]
+    assert "Best-scoring attempts" in seen_prompts[2]
+    assert "max_modular_ddt_entry=125" in seen_prompts[2]
+
+
+def test_generate_s_box_candidate_prior_attempts_in_first_prompt(monkeypatch: pytest.MonkeyPatch):
+    import src.utils as utils_mod
+
+    strong = load_s_box_tsv(REPO_ROOT / "data" / "rijndael-forward.tsv")
+    prior = utils_mod.GenerationAttempt(
+        target=utils_mod.GenerationTarget(8, 8, 256),
+        model_id="earlier-model",
+        timestamp="2026-01-01T00:00:00+00:00",
+        outcome="parse_error",
+        message="name 'gf_mul' is not defined",
+        code="s_box = gf_mul(1, 2)  # prior-run-marker",
+    )
+    seen_prompts: list[str] = []
+    replies: list[object] = [f"s_box = {strong!r}"]
+    monkeypatch.setattr(utils_mod, "get_llm_response_for_prompt", _scripted_llm(replies, seen_prompts))
+
+    result = utils_mod.generate_s_box_candidate(8, 8, 256, attempts=1, prior_attempts=[prior])
+    assert result.accepted is True
+    assert "prior-run-marker" in seen_prompts[0]
+    assert "gf_mul" in seen_prompts[0]
+    assert len(result.attempt_log) == 1  # this run only, not prior notes
+
+
+def test_generate_s_box_candidate_on_attempt_called_per_attempt(monkeypatch: pytest.MonkeyPatch):
+    import src.utils as utils_mod
+
+    weak = identity_cube_table(5)
+    seen_prompts: list[str] = []
+    replies: list[object] = [RuntimeError("model error"), "not python", f"s_box = {weak!r}"]
+    monkeypatch.setattr(utils_mod, "get_llm_response_for_prompt", _scripted_llm(replies, seen_prompts))
+    recorded: list = []
+
+    result = utils_mod.generate_s_box_candidate(3, 3, 125, enforce_size=False, attempts=3, on_attempt=recorded.append)
+    assert [attempt.outcome for attempt in recorded] == ["llm_error", "parse_error", "rejected"]
+    assert tuple(recorded) == result.attempt_log
+    assert recorded[2].observed is not None
+    assert recorded[2].observed["max_modular_ddt_entry"] == 125
+    assert recorded[2].fitness == result.fitness
+
+
+def test_generate_s_box_candidate_summarizes_when_nothing_parses(monkeypatch: pytest.MonkeyPatch):
+    import src.utils as utils_mod
+
+    seen_prompts: list[str] = []
+    replies: list[object] = [ConnectionError("refused"), "not python", "still not python"]
+    monkeypatch.setattr(utils_mod, "get_llm_response_for_prompt", _scripted_llm(replies, seen_prompts))
+
+    with pytest.raises(ValueError) as excinfo:
+        utils_mod.generate_s_box_candidate(3, 3, 125, attempts=3)
+    message = str(excinfo.value)
+    assert "3 attempt(s)" in message
+    assert "llm_error=1" in message
+    assert "parse_error=2" in message
+    assert "last error: Could not parse or execute LLM S-box output" in message
+
+
+def test_generate_s_box_candidate_feedback_stays_bounded(monkeypatch: pytest.MonkeyPatch):
+    import src.utils as utils_mod
+
+    target = utils_mod.GenerationTarget(3, 3, 125)
+    huge_code = "s_box = " + repr(identity_cube_table(11))
+    prior = [
+        utils_mod.GenerationAttempt(
+            target=target,
+            model_id="m",
+            timestamp="2026-01-01T00:00:00+00:00",
+            outcome="rejected" if index % 2 else "parse_error",
+            message=f"distinct failure {index} " + "x" * 2000,
+            code=huge_code,
+            observed={"max_modular_ddt_entry": 125, "max_character_sum_correlation": 1.0, "max_ddt_entry": None},
+            fitness=float(index),
+        )
+        for index in range(200)
+    ]
+    seen_prompts: list[str] = []
+    replies: list[object] = ["not python"]
+    monkeypatch.setattr(utils_mod, "get_llm_response_for_prompt", _scripted_llm(replies, seen_prompts))
+
+    with pytest.raises(ValueError):
+        utils_mod.generate_s_box_candidate(3, 3, 125, attempts=1, prior_attempts=prior)
+    base_prompt = create_user_prompt(3, 3, 125)
+    assert len(seen_prompts[0]) <= len(base_prompt) + utils_mod._HISTORY_MAX_CHARS + 4
+    assert "[truncated]" in seen_prompts[0]
+
+
+def test_generation_attempt_round_trips_through_dict():
+    from src.utils import GenerationAttempt, GenerationTarget
+
+    attempt = GenerationAttempt(
+        target=GenerationTarget(3, 3, 175, (5, 5, 7)),
+        model_id="mistral",
+        timestamp="2026-01-01T00:00:00+00:00",
+        outcome="rejected",
+        message="candidate fails product-group strength limits",
+        code="s_box = []",
+        observed={"max_modular_ddt_entry": 7, "max_character_sum_correlation": 0.5, "max_ddt_entry": None},
+        fitness=0.5,
+    )
+    assert GenerationAttempt.from_dict(attempt.to_dict()) == attempt
+
+
 def test_cube_user_prompt_mentions_construction_seed():
     user_prompt = create_user_prompt(3, 3, 125)
     assert "seed permutation" in user_prompt or "construction" in user_prompt

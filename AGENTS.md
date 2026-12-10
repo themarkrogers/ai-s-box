@@ -10,6 +10,7 @@ classical XOR metrics on `2**k` domains and product-group modular / character-su
 | `src/evaluate_s_box.py`             | Authoritative S-box scoring (XOR DDT / WHT, modular DDT, character sums) |
 | `src/acceptance.py`                 | Shared cryptographic acceptance limits over evaluator metrics            |
 | `src/utils.py`                      | Prompts, TSV loading, Ollama helper, LLM output parse                    |
+| `src/generation_notes.py`           | Read / append JSONL cross-run generation notes (CLI `--notes`)           |
 | `src/dspy_utils.py`                 | DSPy signature/module, metric adapter, BootstrapFewShot                  |
 | `src/primary_targets.py`            | Primary `n**3` params (`n` in `5..11`) and evaluation-only reports       |
 | `src/mixed_targets.py`              | Bonus mixed `(a,b,c)` params and evaluation-only reports                 |

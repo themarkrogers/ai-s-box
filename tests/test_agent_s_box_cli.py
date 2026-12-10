@@ -359,6 +359,63 @@ def test_optimize_random_seed_archives_best_beating_identity(tmp_path: Path, cap
     assert "fitness:" in out.out
 
 
+def test_notes_rejected_with_sweep_modes(tmp_path: Path, capsys):
+    agent = _load_agent_module()
+    notes = str(tmp_path / "notes.jsonl")
+    for sweep_flag in ("--primary-targets", "--bonus-mixed"):
+        assert agent.main([sweep_flag, "--notes", notes]) == 2
+        assert "--notes applies to single-target mode only" in capsys.readouterr().err
+
+
+def test_notes_ignored_for_raw_response(tmp_path: Path, capsys):
+    agent = _load_agent_module()
+    raw_path = tmp_path / "response.txt"
+    raw_path.write_text(f"s_box = {identity_cube_table(5)!r}\n", encoding="utf-8")
+    notes = tmp_path / "notes.jsonl"
+
+    exit_code = agent.main(["--raw-response", str(raw_path), "--notes", str(notes)])
+    assert exit_code == 1
+    assert "--notes not used" in capsys.readouterr().err
+    assert not notes.exists()
+
+
+def test_second_run_loads_notes_into_first_prompt(tmp_path: Path, monkeypatch, capsys):
+    import src.utils as utils_mod
+
+    agent = _load_agent_module()
+    notes = tmp_path / "logs" / "5x5x5-notes.jsonl"
+    seen_prompts: list[str] = []
+    replies = [
+        "s_box = build_from_marker_run_one()",
+        f"s_box = {identity_cube_table(5)!r}",
+    ]
+
+    def fake_llm(*, system_prompt, user_prompt, model):
+        del system_prompt, model
+        seen_prompts.append(user_prompt)
+        return replies.pop(0)
+
+    monkeypatch.setattr(utils_mod, "get_llm_response_for_prompt", fake_llm)
+    base_args = ["--num-unique-symbols", "125", "--attempts", "1", "--notes", str(notes)]
+
+    assert agent.main(base_args) == 1
+    first = capsys.readouterr()
+    assert "error: no usable S-box after 1 attempt(s) (parse_error=1)" in first.err
+    assert len(notes.read_text(encoding="utf-8").splitlines()) == 1
+
+    assert agent.main(base_args) == 1  # weak identity still fails strength
+    second = capsys.readouterr()
+    assert "loaded 1 prior attempt(s)" in second.err
+    assert "build_from_marker_run_one" in seen_prompts[1]
+    assert '"rejected": 1' in second.out
+    assert len(notes.read_text(encoding="utf-8").splitlines()) == 2
+
+    # A different target sharing the notes file loads none of the 5x5x5 entries.
+    replies.append(f"s_box = {identity_mixed_table((5, 5, 7))!r}")
+    agent.main(["--num-unique-symbols", "175", "--mixed-factors", "5x5x7", "--attempts", "1", "--notes", str(notes)])
+    assert "loaded 0 prior attempt(s)" in capsys.readouterr().err
+
+
 def test_optimize_identity_seed_without_llm(tmp_path: Path):
     agent = _load_agent_module()
     exit_code = agent.main(

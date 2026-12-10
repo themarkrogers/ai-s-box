@@ -13,10 +13,12 @@ import argparse
 import json
 import random
 import sys
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from src.acceptance import acceptance_summary, strength_rejection
 from src.evaluate_s_box import evaluate_s_box
+from src.generation_notes import append_attempt, load_attempts
 from src.local_search import (
     SeedSource,
     hill_climb_s_box,
@@ -40,11 +42,14 @@ from src.primary_targets import (
 )
 from src.ranking import fitness_from_metrics
 from src.utils import (
+    GenerationAttempt,
+    GenerationTarget,
     generate_s_box_candidate,
     parse_s_box_from_llm_output,
     require_requested_table_size,
     save_s_box_tsv,
     scoreability_rejection,
+    summarize_attempts,
 )
 
 
@@ -141,6 +146,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="LLM generation attempts with metric feedback (default 3)",
     )
     parser.add_argument(
+        "--notes",
+        default=None,
+        metavar="PATH",
+        help=(
+            "Single-target LLM runs: append every attempt to this JSON Lines notes file and "
+            "fold earlier notes for the same target into the retry prompt history"
+        ),
+    )
+    parser.add_argument(
         "--candidates-dir",
         default=None,
         metavar="DIR",
@@ -185,6 +199,10 @@ def _print_metric_notes(metrics: dict, *, num_unique_symbols: int, factors=None)
             "product-group metrics were not populated for this table.",
             file=sys.stderr,
         )
+
+
+def _print_attempt_summary(attempts: Sequence[GenerationAttempt]) -> None:
+    print(f"llm_attempt_summary: {json.dumps(summarize_attempts(attempts))}")
 
 
 def _maybe_save_tsv(path: str, candidate: list[list[str]]) -> str | None:
@@ -261,8 +279,13 @@ def _seed_table_for_params(
     attempts: int,
     raw_response: str | None,
     rng: random.Random,
+    prior_attempts: Sequence[GenerationAttempt] = (),
+    on_attempt: Callable[[GenerationAttempt], None] | None = None,
 ) -> tuple[list[list[str]], SeedSource, dict | None, int]:
-    """Return ``(table, resolved_source, generation_metrics_or_none, llm_attempts_used)``."""
+    """Return ``(table, resolved_source, generation_metrics_or_none, llm_attempts_used)``.
+
+    ``prior_attempts`` / ``on_attempt`` are forwarded to LLM generation only.
+    """
     if raw_response is not None:
         text = Path(raw_response).read_text(encoding="utf-8")
         table = parse_s_box_from_llm_output(
@@ -309,6 +332,8 @@ def _seed_table_for_params(
         enforce_size=False,
         product_group_factors=product_group_factors,
         attempts=attempts,
+        prior_attempts=prior_attempts,
+        on_attempt=on_attempt,
     )
     return result.table, "llm", result.metrics, result.attempts_used
 
@@ -320,8 +345,30 @@ def _run_single_target(args: argparse.Namespace) -> int:
 
     rng = random.Random(args.rng_seed)
     seed_source = _default_seed_source(args)
+    uses_llm = args.raw_response is None and seed_source == "llm"
+    if args.notes is not None and not uses_llm:
+        print(
+            "note: --notes not used (no LLM generation with --raw-response or a non-llm --seed-source)",
+            file=sys.stderr,
+        )
+
+    run_attempts: list[GenerationAttempt] = []
+
+    def record_attempt(attempt: GenerationAttempt) -> None:
+        run_attempts.append(attempt)
+        if args.notes is not None:
+            append_attempt(args.notes, attempt)
 
     try:
+        prior_attempts: list[GenerationAttempt] = []
+        if uses_llm and args.notes is not None:
+            target = GenerationTarget(args.input_length, args.output_length, args.num_unique_symbols, factors)
+            prior_attempts, skipped = load_attempts(args.notes, target=target)
+            skipped_note = f" (skipped {skipped} malformed line(s))" if skipped else ""
+            print(
+                f"note: loaded {len(prior_attempts)} prior attempt(s) for this target from {args.notes}{skipped_note}",
+                file=sys.stderr,
+            )
         candidate, resolved_source, gen_metrics, attempts_used = _seed_table_for_params(
             seed_source=seed_source,
             input_length=args.input_length,
@@ -332,10 +379,18 @@ def _run_single_target(args: argparse.Namespace) -> int:
             attempts=args.attempts,
             raw_response=args.raw_response,
             rng=rng,
+            prior_attempts=prior_attempts,
+            on_attempt=record_attempt,
         )
+    except KeyboardInterrupt:
+        _print_attempt_summary(run_attempts)
+        print("error: interrupted; attempts so far are summarized above", file=sys.stderr)
+        return 130
     except Exception as exc:  # noqa: BLE001 -- CLI must surface LM/parse failures clearly
         print(f"error: {exc}", file=sys.stderr)
         return 1
+    if uses_llm:
+        _print_attempt_summary(run_attempts)
 
     search_record: dict | None = None
     if args.optimize:
@@ -715,6 +770,12 @@ def main(argv: list[str] | None = None) -> int:
         print(
             "error: --save-tsv applies to single-target mode only; "
             "omit it when using --primary-targets or --bonus-mixed",
+            file=sys.stderr,
+        )
+        return 2
+    if args.notes is not None and (args.primary_targets or args.bonus_mixed):
+        print(
+            "error: --notes applies to single-target mode only; omit it when using --primary-targets or --bonus-mixed",
             file=sys.stderr,
         )
         return 2

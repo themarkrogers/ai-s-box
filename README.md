@@ -76,6 +76,16 @@ PYTHONPATH=. uv run python src/agent-s-box.py --input-length 3 --output-length 3
   --num-unique-symbols 125 --save-tsv logs/first-5x5x5.tsv
 ```
 
+Every failed attempt (LLM call error, parse / exec error, wrong size, weak metrics) consumes one of `--attempts` and
+feeds a bounded attempt history into the next prompt. The CLI prints an `llm_attempt_summary` line. For repeated runs,
+add `--notes` so each attempt is appended to a JSON Lines file and later runs for the same target start from that
+history:
+
+```bash
+PYTHONPATH=. uv run python src/agent-s-box.py --input-length 3 --output-length 3 \
+  --num-unique-symbols 125 --save-tsv logs/5x5x5.tsv --notes logs/5x5x5-notes.jsonl
+```
+
 Offline dry-run against a saved model response (optional `--save-tsv` uses the same write path):
 
 ```bash

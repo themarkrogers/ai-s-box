@@ -6,9 +6,12 @@ import ast
 import os
 import re
 import signal
+from collections import Counter
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal, get_args
 
 import numpy as np
 import ollama
@@ -25,6 +28,15 @@ from src.ranking import fitness_from_metrics
 
 # Bound runaway model builders (nested 343^3 loops, accidental ``while True``, etc.).
 _LLM_EXEC_TIMEOUT_S = 20.0
+
+# Keep retry prompts bounded no matter how many attempts (or cross-run notes) accumulate;
+# large-alphabet literal tables must never be pasted verbatim.
+_HISTORY_MAX_BEST = 3
+_HISTORY_MAX_FAILURES = 3
+_HISTORY_CODE_EXCERPT_CHARS = 600
+_HISTORY_MESSAGE_CHARS = 300
+_HISTORY_MAX_CHARS = 4000
+_TRUNCATION_MARKER = " ... [truncated]"
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DATA_DIR = REPO_ROOT / "data"
@@ -223,6 +235,180 @@ def _metric_feedback_message(
     return "\n".join(lines)
 
 
+AttemptOutcome = Literal["llm_error", "parse_error", "size_error", "unscoreable", "rejected", "accepted"]
+_SCORED_OUTCOMES: frozenset[str] = frozenset({"rejected", "accepted"})
+
+
+@dataclass(frozen=True)
+class GenerationTarget:
+    """Identity of a generation request; attempts are comparable only within one target."""
+
+    input_length: int
+    output_length: int
+    num_unique_symbols: int
+    product_group_factors: tuple[int, int, int] | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "input_length": self.input_length,
+            "output_length": self.output_length,
+            "num_unique_symbols": self.num_unique_symbols,
+            "product_group_factors": list(self.product_group_factors) if self.product_group_factors else None,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> GenerationTarget:
+        raw_factors = data["product_group_factors"]
+        factors: tuple[int, int, int] | None = None
+        if raw_factors is not None:
+            if len(raw_factors) != 3:
+                raise ValueError(f"product_group_factors must have 3 entries; got {raw_factors!r}")
+            factors = (int(raw_factors[0]), int(raw_factors[1]), int(raw_factors[2]))
+        return cls(
+            input_length=int(data["input_length"]),
+            output_length=int(data["output_length"]),
+            num_unique_symbols=int(data["num_unique_symbols"]),
+            product_group_factors=factors,
+        )
+
+
+@dataclass(frozen=True)
+class GenerationAttempt:
+    """One LLM generation attempt: outcome, emitted code, and observed peaks when scored.
+
+    ``observed`` holds ``acceptance_summary(...)["observed"]``; full metric dicts and tables
+    are deliberately not stored. ``outcome`` is decided by the generation loop through the
+    shared acceptance helpers and is never re-derived from ``observed``.
+    """
+
+    target: GenerationTarget
+    model_id: str
+    timestamp: str
+    outcome: AttemptOutcome
+    message: str | None
+    code: str | None
+    observed: dict[str, Any] | None = None
+    fitness: float | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            **self.target.to_dict(),
+            "model_id": self.model_id,
+            "timestamp": self.timestamp,
+            "outcome": self.outcome,
+            "message": self.message,
+            "code": self.code,
+            "observed": self.observed,
+            "fitness": self.fitness,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> GenerationAttempt:
+        outcome = data["outcome"]
+        if outcome not in get_args(AttemptOutcome):
+            raise ValueError(f"unknown attempt outcome {outcome!r}")
+        observed = data.get("observed")
+        if observed is not None and not isinstance(observed, dict):
+            raise ValueError(f"observed must be an object; got {observed!r}")
+        fitness = data.get("fitness")
+        return cls(
+            target=GenerationTarget.from_dict(data),
+            model_id=str(data["model_id"]),
+            timestamp=str(data["timestamp"]),
+            outcome=outcome,
+            message=data.get("message"),
+            code=data.get("code"),
+            observed=observed,
+            fitness=float(fitness) if fitness is not None else None,
+        )
+
+
+def summarize_attempts(attempts: Sequence[GenerationAttempt]) -> dict[str, Any]:
+    """JSON-friendly run summary: attempt count, counts by outcome, best fitness, accepted."""
+    fitnesses = [attempt.fitness for attempt in attempts if attempt.fitness is not None]
+    return {
+        "attempts_used": len(attempts),
+        "outcomes": dict(Counter(attempt.outcome for attempt in attempts)),
+        "best_fitness": max(fitnesses, default=None),
+        "accepted": any(attempt.outcome == "accepted" for attempt in attempts),
+    }
+
+
+def _no_table_message(attempts: Sequence[GenerationAttempt], last_error: Exception | None) -> str:
+    summary = summarize_attempts(attempts)
+    outcomes = ", ".join(f"{outcome}={count}" for outcome, count in summary["outcomes"].items())
+    return f"no usable S-box after {summary['attempts_used']} attempt(s) ({outcomes}); last error: {last_error}"
+
+
+def _truncate(text: str, limit: int) -> str:
+    if len(text) <= limit:
+        return text
+    return text[: max(0, limit - len(_TRUNCATION_MARKER))] + _TRUNCATION_MARKER
+
+
+def _format_history_entry(attempt: GenerationAttempt) -> str:
+    header = f"- outcome={attempt.outcome}"
+    if attempt.fitness is not None:
+        header += f" fitness={attempt.fitness:.6g}"
+    if attempt.observed:
+        header += " peaks: " + ", ".join(f"{key}={value}" for key, value in attempt.observed.items())
+    lines = [header]
+    if attempt.message:
+        lines.append(f"  message: {_truncate(attempt.message, _HISTORY_MESSAGE_CHARS)}")
+    if attempt.code:
+        lines.append("  code:")
+        excerpt = _truncate(attempt.code, _HISTORY_CODE_EXCERPT_CHARS)
+        lines.extend(f"    {line}" for line in excerpt.splitlines())
+    return "\n".join(lines)
+
+
+def _attempt_history_feedback(
+    history: Sequence[GenerationAttempt],
+    *,
+    latest_hint: str | None,
+) -> str | None:
+    """Render the retry feedback block: latest-attempt hint, best scored, recent failures.
+
+    LLM transport errors are omitted (the model cannot act on them). The whole block is
+    capped at ``_HISTORY_MAX_CHARS`` so cross-run notes cannot grow the prompt unboundedly.
+    """
+    shown = [attempt for attempt in history if attempt.outcome != "llm_error"]
+    best = sorted(
+        (attempt for attempt in shown if attempt.outcome in _SCORED_OUTCOMES),
+        key=lambda attempt: attempt.fitness or 0.0,
+        reverse=True,
+    )[:_HISTORY_MAX_BEST]
+    failures: list[GenerationAttempt] = []
+    seen_messages: set[str | None] = set()
+    for attempt in reversed(shown):
+        if len(failures) >= _HISTORY_MAX_FAILURES:
+            break
+        if attempt.outcome == "accepted" or attempt in best or attempt.message in seen_messages:
+            continue
+        seen_messages.add(attempt.message)
+        failures.append(attempt)
+
+    sections: list[str] = []
+    if latest_hint:
+        sections.append(latest_hint)
+    if best or failures:
+        sections.append(
+            f"Earlier attempts for this target ({len(shown)} recorded) are summarized below. "
+            "Use a construction different from those shown unless you are revising the "
+            "best-scoring one."
+        )
+    if best:
+        sections.append("Best-scoring attempts:\n" + "\n".join(_format_history_entry(a) for a in best))
+    if failures:
+        sections.append(
+            "Most recent failures (do not repeat these errors):\n"
+            + "\n".join(_format_history_entry(a) for a in failures)
+        )
+    if not sections:
+        return None
+    return _truncate("\n\n".join(sections), _HISTORY_MAX_CHARS)
+
+
 @dataclass(frozen=True)
 class SBoxGenerationResult:
     """Parsed LLM generation outcome, including best-so-far when acceptance fails."""
@@ -233,6 +419,7 @@ class SBoxGenerationResult:
     accepted: bool
     attempts_used: int
     last_error: str | None
+    attempt_log: tuple[GenerationAttempt, ...] = ()
 
 
 def generate_s_box_candidate(
@@ -244,39 +431,83 @@ def generate_s_box_candidate(
     enforce_size: bool = True,
     product_group_factors: tuple[int, int, int] | None = None,
     attempts: int = 3,
+    prior_attempts: Sequence[GenerationAttempt] = (),
+    on_attempt: Callable[[GenerationAttempt], None] | None = None,
 ) -> SBoxGenerationResult:
-    """Request an S-box with metric-informed retries; always track best-so-far by fitness.
+    """Request an S-box with history-informed retries; always track best-so-far by fitness.
 
-    On parse / size failure, the next turn gets a short structural hint. On scoreability or
-    strength rejection, the next turn includes observed peaks and active limits. When no
+    Every failure (LLM call error, parse / exec, wrong size, unscoreable, strength rejection)
+    consumes one attempt. Each retry prompt carries a bounded history of earlier attempts
+    (``prior_attempts`` from cross-run notes plus this run's), led by a hint about the latest
+    attempt: a structural hint after parse / size failure, observed peaks and active limits
+    after scoring. ``on_attempt`` is called right after each attempt is recorded. When no
     attempt is accepted, returns the highest-fitness scoreable table if one exists (callers
-    that require acceptance should check ``accepted`` or use ``get_s_box_for``).
+    that require acceptance should check ``accepted`` or use ``get_s_box_for``). When no
+    attempt yields a usable table, raises ``ValueError`` summarizing outcomes and the last error.
     """
     if attempts < 1:
         raise ValueError(f"attempts must be >= 1; got {attempts}")
 
+    target = GenerationTarget(input_length, output_length, num_unique_symbols, product_group_factors)
     system_prompt = create_system_prompt()
-    feedback: str | None = None
+    history: list[GenerationAttempt] = list(prior_attempts)
+    run_log: list[GenerationAttempt] = []
+    latest_hint: str | None = None
     last_error: Exception | None = None
     best_table: list[list[str]] | None = None
     best_metrics: dict[str, Any] | None = None
     best_fitness = float("-inf")
-    attempts_used = 0
+
+    def record(
+        outcome: AttemptOutcome,
+        message: str | None,
+        code: str | None,
+        metrics: dict[str, Any] | None = None,
+        fitness: float | None = None,
+    ) -> None:
+        observed = None
+        if metrics is not None:
+            observed = acceptance_summary(
+                metrics,
+                num_unique_symbols=num_unique_symbols,
+                product_group_factors=product_group_factors,
+            )["observed"]
+        attempt = GenerationAttempt(
+            target=target,
+            model_id=str(model_id),
+            timestamp=datetime.now(UTC).isoformat(timespec="seconds"),
+            outcome=outcome,
+            message=message,
+            code=code,
+            observed=observed,
+            fitness=fitness,
+        )
+        run_log.append(attempt)
+        history.append(attempt)
+        if on_attempt is not None:
+            on_attempt(attempt)
 
     for _ in range(attempts):
-        attempts_used += 1
         user_query = create_user_prompt(
             input_length,
             output_length,
             num_unique_symbols,
             product_group_factors=product_group_factors,
-            feedback=feedback,
+            feedback=_attempt_history_feedback(history, latest_hint=latest_hint),
         )
-        output = get_llm_response_for_prompt(
-            system_prompt=system_prompt,
-            user_prompt=user_query,
-            model=model_id,
-        )
+        try:
+            output = get_llm_response_for_prompt(
+                system_prompt=system_prompt,
+                user_prompt=user_query,
+                model=model_id,
+            )
+        except Exception as exc:  # noqa: BLE001 -- a failed LLM call consumes one attempt
+            last_error = ValueError(f"LLM call failed: {exc}")
+            latest_hint = None
+            record("llm_error", str(last_error), None)
+            continue
+
+        code = _strip_markdown_fences(output)
         try:
             table = parse_s_box_from_llm_output(
                 output,
@@ -287,10 +518,12 @@ def generate_s_box_candidate(
             )
         except ValueError as exc:
             last_error = exc
-            feedback = (
+            latest_hint = (
                 "Previous attempt failed to parse as Python that assigns s_box: "
-                f"{exc}. Fix the builder so it assigns a rectangular list[list[str]]."
+                f"{_truncate(str(exc), _HISTORY_MESSAGE_CHARS)}. "
+                "Fix the builder so it assigns a rectangular list[list[str]]."
             )
+            record("parse_error", str(exc), code)
             continue
 
         try:
@@ -301,10 +534,11 @@ def generate_s_box_candidate(
             # better exists yet -- fitness will be structural-only after evaluation fails size.
             if best_table is None:
                 best_table = table
-            feedback = (
+            latest_hint = (
                 f"Previous attempt had the wrong flattened size ({exc}). "
                 f"Emit a table with exactly {num_unique_symbols} entries."
             )
+            record("size_error", str(exc), code)
             continue
 
         metrics = evaluate_s_box(
@@ -324,32 +558,36 @@ def generate_s_box_candidate(
             best_table = table
             best_metrics = metrics
 
-        rejection = scoreability_rejection(
+        unscoreable = scoreability_rejection(
             metrics,
             num_unique_symbols=num_unique_symbols,
             product_group_factors=product_group_factors,
-        ) or strength_rejection(
+        )
+        rejection = unscoreable or strength_rejection(
             metrics,
             num_unique_symbols=num_unique_symbols,
             product_group_factors=product_group_factors,
         )
         if rejection is not None:
             last_error = ValueError(rejection)
-            feedback = _metric_feedback_message(
+            latest_hint = _metric_feedback_message(
                 metrics,
                 rejection,
                 num_unique_symbols=num_unique_symbols,
                 product_group_factors=product_group_factors,
             )
+            record("unscoreable" if unscoreable else "rejected", rejection, code, metrics, fitness)
             continue
 
+        record("accepted", None, code, metrics, fitness)
         return SBoxGenerationResult(
             table=table,
             metrics=metrics,
             fitness=fitness,
             accepted=True,
-            attempts_used=attempts_used,
+            attempts_used=len(run_log),
             last_error=None,
+            attempt_log=tuple(run_log),
         )
 
     if best_table is not None and (not enforce_size or best_metrics is not None):
@@ -372,12 +610,12 @@ def generate_s_box_candidate(
             metrics=best_metrics,
             fitness=best_fitness if best_metrics is not None else 0.0,
             accepted=accepted,
-            attempts_used=attempts_used,
+            attempts_used=len(run_log),
             last_error=str(last_error) if last_error is not None else None,
+            attempt_log=tuple(run_log),
         )
 
-    assert last_error is not None
-    raise last_error
+    raise ValueError(_no_table_message(run_log, last_error))
 
 
 def get_llm_response_for_prompt(system_prompt: str, user_prompt: str, model: Any = "mistral") -> str:
